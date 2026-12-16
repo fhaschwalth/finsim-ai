@@ -884,12 +884,12 @@ with tab3:
     st.subheader("4. Evaluasi Generative AI Dua Tahap (gemini-3.5-flash-lite)")
     df_genai_eval = pd.DataFrame([
         {"Tahap & Sistem": "Tahap 1 — Dev (10): Prompt v1", "Guardrail v2": "7/10", "Guardrail v2.2": "-", "D5 Kontra": "-", "OJK 3 Pilar": "-", "Catatan": "2 pakai 'Anda', 1 mustahil, 2 >180 kata, 1 SHAP terbalik"},
-        {"Tahap 1 — Dev (10): Prompt v2", "Guardrail v2": "9/10", "Guardrail v2.2": "-", "D5 Kontra": "-", "OJK 3 Pilar": "-", "Catatan": "1 kasus nominal target Rp baru (DEV_09)"},
-        {"Tahap 1 — Dev (10): Prompt v2.1", "Guardrail v2": "10/10", "Guardrail v2.2": "-", "D5 Kontra": "-", "OJK 3 Pilar": "-", "Catatan": "Dikunci sebelum membuka 20 Held-Out"},
-        {"Tahap 1 — Held-Out (20): Prompt v2.1 [TERKUNCI]", "Guardrail v2": "20/20", "Guardrail v2.2": "-", "D5 Kontra": "-", "OJK 3 Pilar": "Tab 1/20, DD 7/20", "Catatan": "9/9 konflik & 11/11 sejalan; banyak jargon & detail OJK terpangkas"},
-        {"Tahap 2 — Fresh (12): Prompt v2.1 [Baseline]", "Guardrail v2": "12/12", "Guardrail v2.2": "0/12", "D5 Kontra": "5/12", "OJK 3 Pilar": "1/12", "Catatan": "12/12 mengandung jargon; 5/12 saran kontradiktif (example anchoring)"},
-        {"Tahap 2 — Fresh (12): Static Fallback v2.2", "Guardrail v2": "12/12", "Guardrail v2.2": "12/12", "D5 Kontra": "0/12", "OJK 3 Pilar": "12/12", "Catatan": "Cadangan offline deterministik bahasa awam, 0 SHAP terbalik"},
-        {"Tahap 2 — Fresh (12): Prompt v2.2 [TERKUNCI]", "Guardrail v2": "12/12", "Guardrail v2.2": "12/12", "D5 Kontra": "0/12", "OJK 3 Pilar": "12/12", "Catatan": "0 jargon, 0 D5 kontra, 0 SHAP terbalik; inspeksi: 1 token enum di FRESH_04"},
+        {"Tahap & Sistem": "Tahap 1 — Dev (10): Prompt v2", "Guardrail v2": "9/10", "Guardrail v2.2": "-", "D5 Kontra": "-", "OJK 3 Pilar": "-", "Catatan": "1 kasus nominal target Rp baru (DEV_09)"},
+        {"Tahap & Sistem": "Tahap 1 — Dev (10): Prompt v2.1", "Guardrail v2": "10/10", "Guardrail v2.2": "-", "D5 Kontra": "-", "OJK 3 Pilar": "-", "Catatan": "Dikunci sebelum membuka 20 Held-Out"},
+        {"Tahap & Sistem": "Tahap 1 — Held-Out (20): Prompt v2.1 [TERKUNCI]", "Guardrail v2": "20/20", "Guardrail v2.2": "-", "D5 Kontra": "-", "OJK 3 Pilar": "Tab 1/20, DD 7/20", "Catatan": "9/9 konflik & 11/11 sejalan; banyak jargon & detail OJK terpangkas"},
+        {"Tahap & Sistem": "Tahap 2 — Fresh (12): Prompt v2.1 [Baseline]", "Guardrail v2": "12/12", "Guardrail v2.2": "0/12", "D5 Kontra": "5/12", "OJK 3 Pilar": "1/12", "Catatan": "12/12 mengandung jargon; 5/12 saran kontradiktif (example anchoring)"},
+        {"Tahap & Sistem": "Tahap 2 — Fresh (12): Static Fallback v2.2", "Guardrail v2": "12/12", "Guardrail v2.2": "12/12", "D5 Kontra": "0/12", "OJK 3 Pilar": "12/12", "Catatan": "Cadangan offline deterministik bahasa awam, 0 SHAP terbalik"},
+        {"Tahap & Sistem": "Tahap 2 — Fresh (12): Prompt v2.2 [TERKUNCI]", "Guardrail v2": "12/12", "Guardrail v2.2": "12/12", "D5 Kontra": "0/12", "OJK 3 Pilar": "12/12", "Catatan": "0 jargon, 0 D5 kontra, 0 SHAP terbalik; inspeksi: 1 token enum di FRESH_04"},
     ])
     st.dataframe(df_genai_eval, hide_index=True)
 
