@@ -4,7 +4,7 @@ Aplikasi edukasi literasi keuangan berbasis **Machine Learning (Random Forest + 
 
 > **Disclaimer Edukasi:** FinSim AI adalah alat simulasi latihan kepekaan risiko berbasis data historis, **bukan** penilaian kredit resmi bank, lembaga pembiayaan, maupun SLIK OJK.
 
-- **Demo Aplikasi:** `<ISI_TAUTAN_APP_STREAMLIT_KAMU>`
+- **Demo Aplikasi:** `https://finsim-ai-n2kymycn5txut2wyyu4f4a.streamlit.app/`
 - **Artefak Model ML Terkunci:** `finsim_rf_v1.joblib` (`FinSim_RF_UCI350_v1`, 1,48 MB)
 - **Model Generative AI:** `gemini-3.5-flash-lite` (`temperature=0.2`, `Prompt v2.2` + `Guardrail v2.2`)
 
