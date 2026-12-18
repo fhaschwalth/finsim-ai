@@ -38,12 +38,12 @@ st.markdown(
     ".fs-fill{height:100%;border-radius:999px;}"
     ".fs-zone-wrap{position:relative;height:14px;border-radius:999px;background:linear-gradient(to right,#2E8B57 0% 15%,#E0A800 15% 35%,#D9534F 35% 100%);margin:12px 0 6px 0;}"
     ".fs-pin{position:absolute;top:-4px;width:5px;height:22px;border-radius:3px;background:#FFFFFF;border:1.5px solid #111111;transform:translateX(-50%);}"
-    ".fs-zone-labels{display:flex;justify-content:space-between;font-size:0.74rem;opacity:0.75;}"
     "</style>",
     unsafe_allow_html=True,
 )
 
 MODEL_GENAI = "gemini-3.5-flash-lite"
+MAKS_GILIRAN_CHAT = 6
 
 OPSI_STATUS_BAYAR = {
     -2: "Tidak pakai kartu / tidak ada tagihan",
@@ -61,7 +61,6 @@ OPSI_TELAT_TERPARAH = {
     3: "3 bulan atau lebih",
 }
 
-# Pemetaan transparan untuk Mode Cepat (tidak mengubah skema 7 fitur model)
 POLA_BAYAR_CEPAT = {
     "Tidak pakai kartu / tidak ada tagihan": {
         "rasio_bayar_asumsi": 1.0, "status": -2, "jml_telat": 0, "max_telat": 0,
@@ -378,7 +377,7 @@ def perkaya_paket_v2_2(paket_bersih, punya_riwayat_telat):
     return p
 
 
-# Prompt v2.2 TERKUNCI (100% identik dengan Exp_12 di Colab)
+# Prompt v2.2 TERKUNCI untuk Ringkasan Awal (100% identik dengan Exp_12 di Colab)
 def buat_prompt_v2_2_awam(paket_v2_2):
     return f"""Peran: Kamu adalah asisten literasi keuangan pribadi di aplikasi edukasi FinSim AI untuk pengguna awam di Indonesia.
 
@@ -397,6 +396,32 @@ ATURAN WAJIB:
 
 DATA JSON SIMULASI:
 {json.dumps(paket_v2_2, indent=2, ensure_ascii=False)}"""
+
+
+# Prompt Chat v1 (Ekstensi tanya-jawab terkendali di atas paket_v2_2)
+def buat_prompt_chat_v1(paket_v2_2, riwayat_ringkas, pertanyaan_user):
+    teks_riwayat = "\n".join(
+        f"{'Pengguna' if m['role'] == 'user' else 'Asisten'}: {m['content']}"
+        for m in riwayat_ringkas
+    ) or "(Belum ada percakapan sebelumnya)"
+    return f"""Peran: Kamu adalah asisten chatbot literasi keuangan pribadi di FinSim AI untuk pengguna awam di Indonesia.
+
+ATURAN KERAS:
+1. SUMBER FAKTA TUNGGAL: Jawab HANYA berdasarkan DATA PROFIL JSON di bawah dan prinsip umum literasi keuangan OJK.
+2. DILARANG MENGHITUNG ANGKA BARU: Jangan pernah menghitung skor risiko baru, sisa uang baru, atau nominal Rupiah/persentase target baru yang tidak ada di JSON. Jika pengguna bertanya skenario angka baru (misal "kalau cicilan jadi Rp500.000 berapa skornya?"), tolak halus hitung manual dan arahkan ke tab "Simulasi Perubahan" agar sistem menghitungnya secara eksak.
+3. BAHASA AWAM BEBAS JARGON: DILARANG menulis istilah "Lapisan ML", "Lapisan OJK", "TreeSHAP", "What-If", "machine learning", "utilitas", "BERBEDA_ARAH", atau "SEJALAN". Gunakan sapaan "kamu" secara konsisten (DILARANG kata "Anda").
+4. NETRAL & BATAS TOPIK: DILARANG menyebut atau merekomendasikan nama bank, aplikasi paylater, pinjol, kartu kredit, saham, reksa dana, atau kripto tertentu. Jika pengguna bertanya di luar keuangan pribadi/hasil FinSim AI, tolak sopan dan arahkan kembali ke kondisi keuangannya.
+5. PATUHI LARANGAN PROFIL: Ikuti daftar 'konteks_penulisan.larangan_saran' di JSON. Jika pengguna bertanya soal persetujuan bank/SLIK OJK, tegaskan hasil ini simulasi edukasi berbasis data historis, bukan penilaian resmi bank atau SLIK OJK.
+6. RINGKAS: Maksimal 115 kata, langsung menjawab inti pertanyaan dengan bahasa hangat dan jelas.
+
+DATA PROFIL JSON AKTIF:
+{json.dumps(paket_v2_2, indent=2, ensure_ascii=False)}
+
+RIWAYAT PERCAKAPAN TERAKHIR:
+{teks_riwayat}
+
+PERTANYAAN TERBARU PENGGUNA:
+{pertanyaan_user}"""
 
 
 def buat_fallback_awam_v2_2(paket_v2_2):
@@ -445,26 +470,9 @@ def _parse_rupiah(angka_str, satuan):
         return float(re.sub(r"[.,]", "", bersih))
 
 
-def cek_urutan_treeshap(teks_ai, paket_v2_2):
-    low = teks_ai.lower()
-    muncul = []
-    for f in paket_v2_2["lapisan_ml"]["faktor_treeshap"]:
-        idx = low.find(f["faktor"].lower())
-        if idx != -1:
-            muncul.append((abs(f["dampak_poin_persen"]), idx))
-    if len(muncul) < 2:
-        return None
-    for i in range(len(muncul)):
-        for j in range(i + 1, len(muncul)):
-            if muncul[i][0] > muncul[j][0] and muncul[i][1] > muncul[j][1]:
-                return False
-    return True
-
-
-def cek_guardrail_v2_2(teks_ai, paket_bersih, punya_riwayat_telat):
+def _cek_angka_putih(teks_ai, paket_bersih):
     ml = paket_bersih["lapisan_ml"]
     ojk = paket_bersih["lapisan_ojk"]
-    low = teks_ai.lower()
 
     putih_persen = {
         0.0, 10.0, 15.0, 30.0, 35.0, 100.0,
@@ -497,7 +505,30 @@ def cek_guardrail_v2_2(teks_ai, paket_bersih, punya_riwayat_telat):
                 satuan = mlanj.group(1)
         if not any(abs(_parse_rupiah(angka_str, satuan) - p) <= 1000.0 for p in putih_rp):
             rp_asing.append(m.group(0))
+    return persen_asing, rp_asing
 
+
+def cek_urutan_treeshap(teks_ai, paket_v2_2):
+    low = teks_ai.lower()
+    muncul = []
+    for f in paket_v2_2["lapisan_ml"]["faktor_treeshap"]:
+        idx = low.find(f["faktor"].lower())
+        if idx != -1:
+            muncul.append((abs(f["dampak_poin_persen"]), idx))
+    if len(muncul) < 2:
+        return None
+    for i in range(len(muncul)):
+        for j in range(i + 1, len(muncul)):
+            if muncul[i][0] > muncul[j][0] and muncul[i][1] > muncul[j][1]:
+                return False
+    return True
+
+
+def cek_guardrail_v2_2(teks_ai, paket_bersih, punya_riwayat_telat):
+    ml = paket_bersih["lapisan_ml"]
+    ojk = paket_bersih["lapisan_ojk"]
+    low = teks_ai.lower()
+    persen_asing, rp_asing = _cek_angka_putih(teks_ai, paket_bersih)
     ada_anda = bool(re.search(r"\banda\b", teks_ai, flags=re.IGNORECASE))
 
     saran_mustahil = []
@@ -553,6 +584,45 @@ def cek_guardrail_v2_2(teks_ai, paket_bersih, punya_riwayat_telat):
         "sebut_dd": sebut_dd,
         "ojk_lengkap_3": ojk_lengkap_3,
         "ada_disclaimer": ada_disclaimer,
+        "jumlah_kata": jumlah_kata,
+    }
+
+
+def cek_guardrail_chat_v1(teks_ai, paket_bersih, punya_riwayat_telat):
+    ojk = paket_bersih["lapisan_ojk"]
+    low = teks_ai.lower()
+    persen_asing, rp_asing = _cek_angka_putih(teks_ai, paket_bersih)
+    ada_anda = bool(re.search(r"\banda\b", teks_ai, flags=re.IGNORECASE))
+    jargon = sorted(set(m.group(0).lower() for m in re.finditer(
+        r"\b(treeshap|lapisan\s+ml|lapisan\s+ojk|what[\s-]*if|machine\s+learning|utilitas)\b", teks_ai, re.IGNORECASE
+    )))
+    if re.search(r"\bBERBEDA_ARAH\b", teks_ai):
+        jargon.append("berbeda_arah")
+
+    merek_terlarang = sorted(set(m.group(0).lower() for m in re.finditer(
+        r"\b(kredivo|akulaku|spaylater|gopaylater|indodana|atome|adapundi|easycash|julo|bca|bri|bni|mandiri|bibit|ajaib|bitcoin|ethereum)\b",
+        teks_ai, re.IGNORECASE,
+    )))
+    kontradiksi_d5 = []
+    if punya_riwayat_telat and re.search(r"(jika|apabila|kalau)\s+terjadi\s+keterlambatan", low):
+        kontradiksi_d5.append("sarankan_telat_padahal_sudah_telat")
+    if ojk["beban_cicilan_ojk_persen"] <= 30.0 and re.search(r"(turunkan|kurangi|perkecil|tekan)\s+(beban\s+)?cicilan", low):
+        kontradiksi_d5.append("turunkan_cicilan_padahal_aman")
+
+    jumlah_kata = len(teks_ai.split())
+    lolos = (
+        len(persen_asing) == 0 and len(rp_asing) == 0 and not ada_anda
+        and len(jargon) == 0 and len(merek_terlarang) == 0
+        and len(kontradiksi_d5) == 0 and jumlah_kata <= 160
+    )
+    return {
+        "lolos_chat_v1": lolos,
+        "persen_asing": persen_asing,
+        "rp_asing": rp_asing,
+        "ada_anda": ada_anda,
+        "jargon": jargon,
+        "merek_terlarang": merek_terlarang,
+        "kontradiksi_d5": kontradiksi_d5,
         "jumlah_kata": jumlah_kata,
     }
 
@@ -621,6 +691,77 @@ def hasilkan_penjelasan_ai(paket_bersih, paket_v2_2, punya_riwayat_telat):
     return fallback_teks, fallback_teks, "fallback", alasan_gagal, None, None
 
 
+def jawab_chat_ai(paket_bersih, paket_v2_2, punya_riwayat_telat, riwayat_chat, pertanyaan_user):
+    api_key = ambil_api_key()
+    fallback_offline = (
+        "Maaf, layanan chatbot AI sedang sibuk atau belum terhubung. "
+        "Kamu tetap bisa melihat seluruh rincian angka di dashboard atas atau mencoba perubahan angka secara instan di tab **Simulasi Perubahan**."
+    )
+    if not GENAI_TERSEDIA or not api_key:
+        return fallback_offline, fallback_offline, "fallback_chat", "API belum tersedia.", None
+
+    client = genai.Client(api_key=api_key)
+    kode_sementara = ("429", "500", "503", "504", "UNAVAILABLE", "RESOURCE_EXHAUSTED")
+    prompt_teks = buat_prompt_chat_v1(paket_v2_2, riwayat_chat[-6:], pertanyaan_user)
+
+    alasan_gagal = "Server Gemini sedang sibuk."
+    for i, jeda in enumerate((3, 6), start=1):
+        try:
+            resp = client.models.generate_content(
+                model=MODEL_GENAI,
+                contents=prompt_teks,
+                config=types.GenerateContentConfig(temperature=0.2, max_output_tokens=1024),
+            )
+            teks_mentah = (resp.text or "").strip()
+            if not teks_mentah:
+                raise RuntimeError("503 Respons kosong sementara.")
+            audit = cek_guardrail_chat_v1(teks_mentah, paket_bersih, punya_riwayat_telat)
+            if audit["lolos_chat_v1"]:
+                return (
+                    rapikan_tampilan_enum(teks_mentah),
+                    teks_mentah,
+                    "gemini_chat",
+                    f"Lolos Guardrail Chat v1 ({MODEL_GENAI}, Prompt Chat v1).",
+                    audit,
+                )
+            # Pesan pengalihan aman sesuai jenis pelanggaran
+            if audit["persen_asing"] or audit["rp_asing"]:
+                teks_aman = (
+                    "Untuk menjaga akurasi, aku tidak menghitung angka skenario baru secara manual di kolom chat. "
+                    "Silakan buka tab **Simulasi Perubahan** dan masukkan angka yang ingin kamu uji agar sistem menghitung dampaknya secara tepat."
+                )
+            elif audit["merek_terlarang"]:
+                teks_aman = (
+                    "FinSim AI bersifat netral untuk edukasi, jadi aku tidak merekomendasikan bank, paylater, pinjol, atau produk investasi tertentu. "
+                    "Kamu bisa menanyakan cara membaca skor risikomu atau langkah memperbaiki anggaran bulanan."
+                )
+            else:
+                teks_aman = (
+                    "Maaf, jawabanku barusan perlu disaring agar tetap akurat dan mudah dipahami. "
+                    "Coba ajukan pertanyaan singkat seputar penyebab skor risikomu, beban cicilan, tabungan, atau dana darurat pada profil aktif."
+                )
+            return (
+                teks_aman,
+                teks_mentah,
+                "fallback_guardrail_chat",
+                "Keluaran chatbot ditahan oleh Guardrail Chat v1; menampilkan respons pengalihan aman.",
+                audit,
+            )
+        except Exception as e:
+            pesan = str(e)
+            if any(k in pesan for k in kode_sementara) and i < 2:
+                time.sleep(jeda)
+                continue
+            alasan_gagal = (
+                "Server Gemini sedang sibuk / batas kuota tercapai."
+                if any(k in pesan for k in kode_sementara)
+                else f"Gangguan API: {type(e).__name__}"
+            )
+            break
+
+    return fallback_offline, fallback_offline, "fallback_chat", alasan_gagal, None
+
+
 # === INISIALISASI STATE PROFIL ===
 if "profil" not in st.session_state:
     st.session_state["profil"] = copy.deepcopy(PRESET_PROFIL[NAMA_PRESET_AWAL])
@@ -635,7 +776,6 @@ def ganti_preset():
     st.session_state["profil"] = copy.deepcopy(PRESET_PROFIL[nama])
     st.session_state["wi_profil"] = copy.deepcopy(PRESET_PROFIL[nama])
     st.session_state["catatan_mode_cepat"] = ""
-    st.session_state.pop("ai_cache", None)
 
 
 paket_model, explainer_rf = muat_model()
@@ -722,7 +862,6 @@ with st.expander(f"✏️ Ubah Data Keuanganmu  |  Aktif: {ringkas_aktif}", expa
                 st.session_state["profil"] = baru
                 st.session_state["wi_profil"] = copy.deepcopy(baru)
                 st.session_state["catatan_mode_cepat"] = f"Asumsi Mode Cepat aktif: {aturan['ket']}"
-                st.session_state.pop("ai_cache", None)
                 st.rerun()
     else:
         with st.form("form_mode_lengkap"):
@@ -775,7 +914,6 @@ with st.expander(f"✏️ Ubah Data Keuanganmu  |  Aktif: {ringkas_aktif}", expa
                 st.session_state["profil"] = baru
                 st.session_state["wi_profil"] = copy.deepcopy(baru)
                 st.session_state["catatan_mode_cepat"] = ""
-                st.session_state.pop("ai_cache", None)
                 st.rerun()
 
 # === HITUNG MODEL ML & ATURAN OJK ===
@@ -795,6 +933,13 @@ paket_v2_2 = perkaya_paket_v2_2(paket_bersih, punya_telat)
 hubungan = paket_v2_2["konteks_penulisan"]["hubungan_ml_ojk"]
 kunci_paket = hashlib.md5(json.dumps(paket_v2_2, sort_keys=True).encode("utf-8")).hexdigest()
 
+# Reset otomatis percakapan chatbot setiap kali profil keuangan berubah (anti stale-context)
+if st.session_state.get("chat_hash") != kunci_paket:
+    st.session_state["chat_hash"] = kunci_paket
+    st.session_state["chat_messages"] = []
+    st.session_state["chat_audit_log"] = []
+    st.session_state.pop("ai_cache", None)
+
 if st.session_state.get("catatan_mode_cepat"):
     st.caption(st.session_state["catatan_mode_cepat"])
 if disesuaikan:
@@ -808,7 +953,7 @@ tab1, tab2, tab3 = st.tabs([
     "Info Teknis & Evaluasi (Penguji)",
 ])
 
-# === TAB 1: DASHBOARD KEUANGAN PRIBADI (RAMAH PENGGUNA AWAM) ===
+# === TAB 1: DASHBOARD KEUANGAN PRIBADI + CHATBOT TERKENDALI ===
 with tab1:
     warna_risiko_map = {"Hijau": "#2E8B57", "Kuning": "#E0A800", "Merah": "#D9534F"}
     warna_risiko = warna_risiko_map[ml_res["warna_lampu"]]
@@ -1040,16 +1185,22 @@ with tab1:
             "Catatan: Akun tanpa tagihan dapat masuk kategori Sedang karena dalam data historis, perilaku akun yang tidak aktif berbeda dari pengguna rutin yang membayar stabil."
         )
 
-    # Baris 4: Ringkasan & Saran AI
+    # Baris 4: Chatbot Asisten Keuangan Pribadi (Ringkasan Terverifikasi + Tanya Jawab Terkendali)
     st.divider()
-    ai_h1, ai_h2 = st.columns([2.2, 1.0])
-    with ai_h1:
-        st.subheader("Ringkasan & Saran AI")
-    with ai_h2:
-        klik_ai = st.button("Buat Penjelasan AI", type="primary")
+    ch1, ch2, ch3 = st.columns([2.2, 1.0, 0.7])
+    with ch1:
+        st.subheader("Tanya Asisten Keuangan AI")
+    with ch2:
+        klik_ringkasan = st.button("Buat Ringkasan Awal", type="primary")
+    with ch3:
+        if st.button("Reset Chat"):
+            st.session_state["chat_messages"] = []
+            st.session_state["chat_audit_log"] = []
+            st.session_state.pop("ai_cache", None)
+            st.rerun()
 
-    if klik_ai:
-        with st.spinner("Menyusun ringkasan untuk profil keuanganmu..."):
+    if klik_ringkasan:
+        with st.spinner("Menyusun ringkasan terverifikasi untuk profilmu..."):
             teks_tampil, teks_mentah, sumber_out, info_out, audit_out, urutan_out = hasilkan_penjelasan_ai(
                 paket_bersih, paket_v2_2, punya_telat
             )
@@ -1062,16 +1213,91 @@ with tab1:
                 "audit": audit_out,
                 "urutan_ok": urutan_out,
             }
+            st.session_state["chat_messages"].append({
+                "role": "assistant",
+                "content": teks_tampil,
+                "jenis": "ringkasan_v2_2",
+                "offline": sumber_out != "gemini",
+            })
+            st.rerun()
 
-    cache = st.session_state.get("ai_cache")
-    if cache and cache["hash"] == kunci_paket:
-        st.markdown(f"<div class='fs-card'>{cache['teks'].replace(chr(10), '<br>')}</div>", unsafe_allow_html=True)
-        if cache["sumber"] != "gemini":
-            st.caption("Menampilkan ringkasan otomatis terverifikasi karena layanan AI sedang sibuk atau belum terhubung.")
-    elif cache and cache["hash"] != kunci_paket:
-        st.caption("Data keuanganmu baru saja diperbarui. Klik **Buat Penjelasan AI** untuk menyegarkan ringkasan.")
+    # Tampilkan percakapan di dalam wadah bergulir yang rapi
+    pesan_chat = st.session_state["chat_messages"]
+    with st.container(height=340, border=True):
+        if not pesan_chat:
+            with st.chat_message("assistant"):
+                st.markdown(
+                    "Halo! Aku asisten keuangan FinSim AI. Klik **Buat Ringkasan Awal** untuk melihat analisis lengkap profilmu, "
+                    "atau langsung pilih pertanyaan cepat maupun ketik pertanyaanmu di bawah."
+                )
+        else:
+            for msg in pesan_chat:
+                with st.chat_message(msg["role"]):
+                    if msg["role"] == "user":
+                        st.text(msg["content"])
+                    else:
+                        st.markdown(msg["content"])
+                        if msg.get("offline"):
+                            st.caption("Menampilkan ringkasan otomatis terverifikasi (mode cadangan).")
+
+    # Tombol pertanyaan cepat kontekstual sesuai profil aktif
+    giliran_user = sum(1 for m in pesan_chat if m["role"] == "user")
+    sisa_giliran = max(0, MAKS_GILIRAN_CHAT - giliran_user)
+    pertanyaan_terkirim = None
+
+    if sisa_giliran > 0:
+        tanya_1 = (
+            "Kenapa hasil risiko kredit dan anggaran bulananku berbeda arah?"
+            if hubungan == "BERBEDA_ARAH"
+            else "Apa penyebab utama skor risiko kreditku saat ini?"
+        )
+        tanya_2 = "Langkah apa yang paling penting aku lakukan bulan ini?"
+        tanya_3 = "Bagaimana cara mengelola limit paylater dan dana darurat agar lebih aman?"
+
+        qb1, qb2, qb3 = st.columns(3)
+        if qb1.button(tanya_1):
+            pertanyaan_terkirim = tanya_1
+        if qb2.button(tanya_2):
+            pertanyaan_terkirim = tanya_2
+        if qb3.button(tanya_3):
+            pertanyaan_terkirim = tanya_3
+
+        with st.form("form_chat_ai", clear_on_submit=True):
+            ic1, ic2 = st.columns([4.5, 1.0])
+            teks_user = ic1.text_input(
+                "Tanyakan sesuatu tentang hasil keuanganmu...",
+                placeholder="Contoh: Kenapa risikoku tinggi padahal tabunganku sudah aman?",
+                label_visibility="collapsed",
+            )
+            kirim_chat = ic2.form_submit_button("Kirim", type="primary")
+            if kirim_chat and teks_user.strip():
+                pertanyaan_terkirim = teks_user.strip()
+
+        st.caption(f"Sisa pertanyaan untuk profil ini: {sisa_giliran} dari {MAKS_GILIRAN_CHAT}. Untuk menghitung angka skenario baru, gunakan tab Simulasi Perubahan.")
     else:
-        st.caption("Klik **Buat Penjelasan AI** untuk mendapatkan ringkasan kondisi keuanganmu dan 2 langkah perbaikan prioritas.")
+        st.info("Batas 6 pertanyaan untuk profil ini tercapai agar kuota layanan tetap terjaga. Klik **Reset Chat** untuk memulai percakapan baru.")
+
+    if pertanyaan_terkirim:
+        riwayat_sebelum = list(st.session_state["chat_messages"])
+        st.session_state["chat_messages"].append({"role": "user", "content": pertanyaan_terkirim})
+        with st.spinner("Asisten sedang menjawab..."):
+            jawaban_tampil, jawaban_mentah, sumber_chat, info_chat, audit_chat = jawab_chat_ai(
+                paket_bersih, paket_v2_2, punya_telat, riwayat_sebelum, pertanyaan_terkirim
+            )
+        st.session_state["chat_messages"].append({
+            "role": "assistant",
+            "content": jawaban_tampil,
+            "jenis": "chat_v1",
+            "offline": sumber_chat != "gemini_chat",
+        })
+        st.session_state["chat_audit_log"].append({
+            "pertanyaan": pertanyaan_terkirim,
+            "sumber": sumber_chat,
+            "info": info_chat,
+            "teks_mentah": jawaban_mentah,
+            "audit": audit_chat,
+        })
+        st.rerun()
 
 # === TAB 2: SIMULASI PERUBAHAN (INSTAN, 0 PANGGILAN API) ===
 with tab2:
@@ -1198,7 +1424,7 @@ with tab2:
 
 # === TAB 3: INFO TEKNIS & AUDIT (KHUSUS DOSEN PENGUJI / PENGEMBANG) ===
 with tab3:
-    st.subheader("1. Bukti Audit Sesi Aktif (TreeSHAP & Guardrail v2.2)")
+    st.subheader("1. Bukti Audit Sesi Aktif (TreeSHAP, Guardrail v2.2 & Guardrail Chat v1)")
     col_a1, col_a2 = st.columns(2)
     with col_a1:
         st.markdown("**Verifikasi Matematis Struk TreeSHAP**")
@@ -1211,7 +1437,7 @@ with tab3:
             f"Selisih: **{ml_res['selisih_verifikasi_shap']:.6f}%**"
         )
     with col_a2:
-        st.markdown("**Status AI Financial Coach & Uji Mode Offline**")
+        st.markdown("**Status Ringkasan Awal (Prompt v2.2) & Uji Mode Offline**")
         if st.button("Simulasikan Mode Cadangan Offline (0 API)"):
             fb_teks = buat_fallback_awam_v2_2(paket_v2_2)
             st.session_state["ai_cache"] = {
@@ -1223,6 +1449,12 @@ with tab3:
                 "audit": cek_guardrail_v2_2(fb_teks, paket_bersih, punya_telat),
                 "urutan_ok": cek_urutan_treeshap(fb_teks, paket_v2_2),
             }
+            st.session_state["chat_messages"].append({
+                "role": "assistant",
+                "content": fb_teks,
+                "jenis": "fallback_manual",
+                "offline": True,
+            })
             st.rerun()
 
         cache_audit = st.session_state.get("ai_cache")
@@ -1230,10 +1462,23 @@ with tab3:
             st.write(f"- Sumber aktif: `{cache_audit['sumber']}` — {cache_audit['info']}")
             if cache_audit["audit"] is not None:
                 st.json({"urutan_shap_ok": cache_audit["urutan_ok"], "guardrail_v2_2": cache_audit["audit"]})
-            with st.expander("Teks Mentah Sebelum Perapian Enum"):
+            with st.expander("Teks Mentah Ringkasan Awal Sebelum Perapian Enum"):
                 st.text(cache_audit.get("teks_mentah", cache_audit["teks"]))
         else:
-            st.caption("Belum ada panggilan AI untuk profil aktif. Klik 'Buat Penjelasan AI' di Tab Dashboard atau uji mode cadangan di atas.")
+            st.caption("Belum ada panggilan Ringkasan Awal untuk profil aktif.")
+
+    with st.expander("Log Audit Percakapan Chatbot (Prompt Chat v1 + Guardrail Chat v1)"):
+        log_chat = st.session_state.get("chat_audit_log", [])
+        if not log_chat:
+            st.caption("Belum ada pertanyaan chatbot pada profil aktif.")
+        else:
+            for idx_c, item_c in enumerate(log_chat, start=1):
+                st.markdown(f"**Giliran {idx_c}** · Sumber: `{item_c['sumber']}` ({item_c['info']})")
+                st.write(f"Pertanyaan: {item_c['pertanyaan']}")
+                st.text(f"Teks mentah AI:\n{item_c['teks_mentah']}")
+                if item_c["audit"] is not None:
+                    st.json(item_c["audit"])
+                st.divider()
 
     with st.expander("Inspeksi Paket JSON Konteks (v2.2) yang Dikirim ke Model"):
         st.json(paket_v2_2)
@@ -1284,6 +1529,7 @@ with tab3:
         - **Sumber data lintas negara:** Model ML dilatih pada data kartu kredit Taiwan (UCI ID 350), bukan data *paylater* Indonesia terkini. Skor bersifat edukatif, bukan keputusan kredit resmi bank atau SLIK OJK.
         - **Batas usia 21–75 tahun & peringkasan telat >=3 bulan:** Diterapkan sesuai sebaran data latih untuk mencegah ekstrapolasi dan ketidakstabilan kategori berjumlah sampel sangat kecil (7–46 baris).
         - **Asumsi `Mode Cepat`:** Memetakan 1 pilihan kebiasaan bayar ke rincian tagihan lalu dan frekuensi keterlambatan secara terbuka; untuk akurasi penuh sesuai kondisi pribadi, gunakan `Mode Lengkap`.
+        - **Status evaluasi fitur *chatbot*:** Skor `12/12` hanya berlaku untuk **Ringkasan Awal (`Prompt v2.2`)**. Fitur tanya-jawab multi-giliran (`Prompt Chat v1` + `Guardrail Chat v1`) merupakan ekstensi antarmuka yang dilindungi daftar putih angka, filter merek, dan reset konteks otomatis, namun belum melalui *benchmark held-out* multi-giliran.
         - **Anomali profil tepi:** Akun tanpa tagihan (`0%` limit) dapat masuk kategori Sedang/Kuning, sementara profil *overlimit* `150%` dengan telat 1 bulan dapat menghasilkan batang keterlambatan negatif relatif terhadap rata-rata dataset (`22,1%`).
         - **Temuan audit manual `Prompt v2.2`:** Pada 1 dari 4 teks inspeksi (`FRESH_04`), konstanta mentah `BERBEDA_ARAH` muncul di teks (dirapikan di lapisan tampilan tanpa mengubah *prompt* terkunci), dan pada `FRESH_09`/`FRESH_10` angka persen risiko ML tidak dikutip di paragraf namun tetap ditampilkan di kartu utama.
         """
