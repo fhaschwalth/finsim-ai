@@ -825,7 +825,17 @@ with tab1:
             f"<span class='fs-badge' style='background:{warna_risiko}22;color:{warna_risiko};border:1px solid {warna_risiko}55;'>Risiko {ml_res['kategori_risiko']}</span>"
             f"</div>"
             f"<div class='fs-zone-wrap'><div class='fs-pin' style='left:{pin_pos:.1f}%;'></div></div>"
-            f"<div class='fs-zone-labels'><span>0% · Rendah (&lt;15%)</span><span>Sedang (15–35%)</span><span>Tinggi (&ge;35%) · 100%</span></div>"
+            f"<div style='position:relative;height:18px;font-size:0.74rem;opacity:0.78;'>"
+            f"<span style='position:absolute;left:0%;'>0%</span>"
+            f"<span style='position:absolute;left:15%;transform:translateX(-50%);'>15%</span>"
+            f"<span style='position:absolute;left:35%;transform:translateX(-50%);'>35%</span>"
+            f"<span style='position:absolute;right:0%;'>100%</span>"
+            f"</div>"
+            f"<div style='font-size:0.75rem;opacity:0.78;margin-top:2px;'>"
+            f"<span style='color:#2E8B57;'>●</span> Rendah (&lt;15%) &nbsp;·&nbsp; "
+            f"<span style='color:#E0A800;'>●</span> Sedang (15–35%) &nbsp;·&nbsp; "
+            f"<span style='color:#D9534F;'>●</span> Tinggi (&ge;35%)"
+            f"</div>"
             f"<div class='fs-sub'>Pendorong utama: <b>{paket_v2_2['lapisan_ml']['faktor_treeshap'][0]['faktor']}</b> "
             f"({paket_v2_2['lapisan_ml']['faktor_treeshap'][0]['arah']} {abs(paket_v2_2['lapisan_ml']['faktor_treeshap'][0]['dampak_poin_persen']):.1f} poin%).</div>"
             f"</div>"
@@ -973,6 +983,7 @@ with tab1:
         if min_x == 0.0 and max_x == 0.0:
             min_x, max_x = -5.0, 5.0
 
+        urutan_faktor = df_shap["Faktor"].tolist()
         skala_x = alt.Scale(domain=[min_x, max_x])
         skala_warna = alt.Scale(domain=["Membuat risiko naik", "Membantu risiko turun"], range=["#D9534F", "#2E8B57"])
 
@@ -981,34 +992,40 @@ with tab1:
             .mark_bar(cornerRadiusEnd=4, size=24)
             .encode(
                 x=alt.X("Pengaruh:Q", scale=skala_x, axis=alt.Axis(tickCount=5, title="Pengaruh (poin persentase)")),
-                y=alt.Y("Faktor:N", sort=alt.EncodingSortField(field="Abs", order="descending"), title=None, axis=alt.Axis(labelLimit=220)),
+                y=alt.Y("Faktor:N", sort=urutan_faktor, title=None, axis=alt.Axis(labelLimit=220)),
                 color=alt.Color("Keterangan:N", scale=skala_warna, legend=alt.Legend(title=None, orient="bottom")),
                 tooltip=["Peringkat:O", "Faktor:N", "Label:N", "Keterangan:N"],
             )
             .properties(height=255)
         )
-        txt_pos = (
-            alt.Chart(df_shap[df_shap["Pengaruh"] >= 0])
-            .mark_text(align="left", dx=6, fontWeight="bold", fontSize=11)
-            .encode(
-                x=alt.X("Pengaruh:Q", scale=skala_x),
-                y=alt.Y("Faktor:N", sort=alt.EncodingSortField(field="Abs", order="descending")),
-                text="Label:N",
-                color=alt.Color("Keterangan:N", scale=skala_warna, legend=None),
-            )
-        )
-        txt_neg = (
-            alt.Chart(df_shap[df_shap["Pengaruh"] < 0])
-            .mark_text(align="right", dx=-6, fontWeight="bold", fontSize=11)
-            .encode(
-                x=alt.X("Pengaruh:Q", scale=skala_x),
-                y=alt.Y("Faktor:N", sort=alt.EncodingSortField(field="Abs", order="descending")),
-                text="Label:N",
-                color=alt.Color("Keterangan:N", scale=skala_warna, legend=None),
-            )
-        )
         garis_nol = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="gray", opacity=0.6).encode(x="x:Q")
-        st.altair_chart(bars + garis_nol + txt_pos + txt_neg)
+        lapisan = [bars, garis_nol]
+
+        df_pos = df_shap[df_shap["Pengaruh"] >= 0]
+        if not df_pos.empty:
+            lapisan.append(
+                alt.Chart(df_pos)
+                .mark_text(align="left", dx=6, fontWeight="bold", fontSize=11)
+                .encode(
+                    x=alt.X("Pengaruh:Q", scale=skala_x),
+                    y=alt.Y("Faktor:N", sort=urutan_faktor),
+                    text="Label:N",
+                    color=alt.Color("Keterangan:N", scale=skala_warna, legend=None),
+                )
+            )
+        df_neg = df_shap[df_shap["Pengaruh"] < 0]
+        if not df_neg.empty:
+            lapisan.append(
+                alt.Chart(df_neg)
+                .mark_text(align="right", dx=-6, fontWeight="bold", fontSize=11)
+                .encode(
+                    x=alt.X("Pengaruh:Q", scale=skala_x),
+                    y=alt.Y("Faktor:N", sort=urutan_faktor),
+                    text="Label:N",
+                    color=alt.Color("Keterangan:N", scale=skala_warna, legend=None),
+                )
+            )
+        st.altair_chart(alt.layer(*lapisan))
         st.caption("Batang merah mendorong skor risiko naik; batang hijau membantu menahan risiko tetap rendah.")
 
     if p["total_limit"] > 0 and p["tagihan_bulan_ini"] > p["total_limit"]:
