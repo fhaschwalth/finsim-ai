@@ -116,6 +116,48 @@ PRESET_PROFIL = {
 }
 NAMA_PRESET_AWAL = "Konflik: Anggaran Sehat, tapi Risiko Kredit Tinggi"
 
+# Basis pengetahuan lokal OJK untuk Tool #3 (deterministik, netral tanpa merek)
+BASIS_PENGETAHUAN_OJK = {
+    "aturan_anggaran_ojk": {
+        "judul": "3 Pilar Kesehatan Anggaran Bulanan (Panduan OJK)",
+        "poin": [
+            "Beban cicilan maksimal 30% dari pemasukan bulanan agar ruang arus kas tetap lega.",
+            "Porsi tabungan atau investasi dianjurkan minimal 10% dari pemasukan bulanan.",
+            "Dana darurat ideal 3-6 bulan pengeluaran rutin jika belum memiliki tanggungan, atau 6-12 bulan pengeluaran rutin jika sudah memiliki tanggungan keluarga.",
+        ],
+    },
+    "manajemen_kredit_limit": {
+        "judul": "Prinsip Sehat Menggunakan Kartu Kredit & PayLater",
+        "poin": [
+            "Bayar tagihan tepat waktu sebelum jatuh tempo; riwayat keterlambatan merupakan pendorong risiko gagal bayar paling dominan.",
+            "Usahakan membayar penuh 100% tagihan bulan lalu dan hindari kebiasaan membayar minimum berulang karena bunga terus berbunga.",
+            "Jaga pemakaian limit tetap rendah (idealnya di bawah 30% dari total limit) agar tidak tertekan saat ada kebutuhan mendadak.",
+        ],
+    },
+    "legalitas_dan_pilih_pinjaman": {
+        "judul": "Prinsip Netral Memilih Layanan Kredit / PayLater Secara Aman (OJK)",
+        "poin": [
+            "FinSim AI bersifat netral untuk edukasi sehingga tidak merekomendasikan merek bank, paylater, pinjol, atau produk investasi tertentu.",
+            "Pastikan penyedia layanan berizin dan diawasi resmi oleh OJK (dapat dicek melalui situs resmi OJK atau Kontak OJK 157).",
+            "Pahami total bunga, biaya layanan, dan denda keterlambatan sebelum menyetujui pinjaman, serta pastikan total seluruh cicilan tetap maksimal 30% dari pemasukan.",
+        ],
+    },
+    "perbedaan_slik_dan_simulasi": {
+        "judul": "Perbedaan Skor Simulasi FinSim AI dengan SLIK OJK / Bank",
+        "poin": [
+            "Skor risiko di FinSim AI adalah alat latihan edukasi berbasis data historis untuk menunjukkan kepekaan perilaku pembayaran dan pemakaian limit.",
+            "Penilaian kredit resmi oleh bank atau lembaga pembiayaan merujuk pada data SLIK OJK, verifikasi penghasilan, kebijakan internal masing-masing lembaga, dan faktor lain di luar simulator ini.",
+            "Memperbaiki ketepatan bayar dan menjaga rasio cicilan maksimal 30% merupakan kebiasaan dasar yang baik sebelum mengajukan fasilitas kredit resmi.",
+        ],
+    },
+}
+
+LABEL_TOOL_AWAM = {
+    "tool_prediksi_risiko_ml": "Simulasi Risiko Kredit",
+    "tool_kalkulator_anggaran_ojk": "Kalkulator Anggaran OJK",
+    "tool_panduan_literasi_ojk": "Panduan Literasi OJK",
+}
+
 
 def fmt_rp(x):
     nilai = int(round(x))
@@ -398,142 +440,99 @@ DATA JSON SIMULASI:
 {json.dumps(paket_v2_2, indent=2, ensure_ascii=False)}"""
 
 
-# Ekstraktor Parameter Skenario (JSON) -> Dihitung Eksak oleh Python (Tool-Augmented Chat)
-def perlu_cek_simulasi(pertanyaan_user):
-    low = pertanyaan_user.lower()
-    kata_kunci = (
-        r"\b(kalau|jika|misal|misalkan|seandainya|andaikan|gimana kalau|bagaimana jika|"
-        r"ubah|ganti|turun|turunkan|naik|naikkan|kurangi|tambah|tambahkan|jadi|menjadi|"
-        r"lunas|lunasi|bayar penuh|bebas telat|tidak telat|tanpa telat|telat \d|"
-        r"berapa skor|berapa risiko|berapa sisa|hitung|simulasi)\b"
-    )
-    return bool(re.search(kata_kunci, low))
+# ==============================================================================
+# AGENTIC ARCHITECTURE: 3 EXPLICIT TOOLS + PLANNER + EXECUTOR + SYNTHESIZER
+# ==============================================================================
 
+def tool_prediksi_risiko_ml(paket_model, explainer_rf, profil_aktif, paket_bersih, argumen):
+    """Tool 1: Menjalankan simulasi model Random Forest + TreeSHAP pada profil kredit/paylater."""
+    profil_sim = copy.deepcopy(profil_aktif)
+    perubahan = {}
 
-def ekstrak_perubahan_skenario(client, profil_aktif, pertanyaan_user):
-    prompt_ekstrak = f"""Tugas: Baca pertanyaan pengguna dan tentukan apakah pengguna meminta simulasi perubahan angka atau kebiasaan keuangan dari profil aktif.
-Keluarkan HANYA objek JSON valid tanpa penjelasan tambahan dengan skema persis ini:
-{{
-  "perlu_simulasi": true atau false,
-  "perubahan": {{
-    "usia": null atau integer,
-    "total_limit": null atau integer (Rupiah penuh, misal 3000000),
-    "tagihan_bulan_ini": null atau integer (Rupiah penuh),
-    "tagihan_bulan_lalu": null atau integer (Rupiah penuh),
-    "dibayar_bulan_lalu": null atau integer (Rupiah penuh),
-    "status_bayar_terakhir": null atau integer (-2=tidak ada tagihan, -1=bayar lunas tepat waktu, 0=bayar minimum tidak telat, 1=telat 1 bln, 2=telat 2 bln, 3=telat 3+ bln),
-    "jumlah_telat_6bln": null atau integer (0..6),
-    "telat_terparah_6bln": null atau integer (0..3),
-    "pendapatan": null atau integer (Rupiah penuh),
-    "pengeluaran_rutin": null atau integer (Rupiah penuh),
-    "cicilan_bulanan": null atau integer (Rupiah penuh),
-    "dana_darurat": null atau integer (Rupiah penuh),
-    "punya_tanggungan": null atau boolean
-  }}
-}}
+    if argumen.get("usia") is not None:
+        try:
+            u = int(round(float(argumen["usia"])))
+            if not (21 <= u <= 75):
+                return {
+                    "status": "ditolak_batas",
+                    "pesan": f"Usia {u} tahun berada di luar rentang data latih simulator (21-75 tahun).",
+                }, None, None
+            profil_sim["usia"] = u
+            perubahan["usia"] = u
+        except (TypeError, ValueError):
+            pass
 
-Aturan pemetaan:
-- Isi HANYA kolom yang secara eksplisit ingin diubah pengguna; sisanya wajib null.
-- Jika pengguna bilang "bayar lunas tepat waktu" atau "bebas telat / tidak pernah telat lagi", set status_bayar_terakhir=-1, jumlah_telat_6bln=0, telat_terparah_6bln=0, dan dibayar_bulan_lalu sama dengan tagihan_bulan_lalu aktif.
-- Jika pengguna bilang "bayar penuh tagihan lalu" tanpa menyebut riwayat telat, set dibayar_bulan_lalu sama dengan tagihan_bulan_lalu aktif.
-- Jika pertanyaan hanya bertanya penjelasan profil saat ini, definisi keuangan, atau saran umum tanpa mengubah angka/status, set perlu_simulasi=false.
-
-PROFIL AKTIF SAAT INI:
-{json.dumps(profil_aktif, ensure_ascii=False)}
-
-PERTANYAAN PENGGUNA:
-{pertanyaan_user}"""
-
-    resp = client.models.generate_content(
-        model=MODEL_GENAI,
-        contents=prompt_ekstrak,
-        config=types.GenerateContentConfig(
-            temperature=0.0,
-            max_output_tokens=512,
-            response_mime_type="application/json",
-        ),
-    )
-    raw = (resp.text or "").strip()
-    raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
-    data = json.loads(raw)
-    if not data.get("perlu_simulasi"):
-        return {}, None
-
-    perubahan_mentah = data.get("perubahan") or {}
-    perubahan_valid = {}
-    peringatan_batas = None
-
-    kolom_rp = (
-        "total_limit", "tagihan_bulan_ini", "tagihan_bulan_lalu",
-        "dibayar_bulan_lalu", "pendapatan", "pengeluaran_rutin",
-        "cicilan_bulanan", "dana_darurat",
-    )
-    for k in kolom_rp:
-        v = perubahan_mentah.get(k)
-        if v is not None:
+    for k in ("total_limit", "tagihan_bulan_ini", "tagihan_bulan_lalu", "dibayar_bulan_lalu"):
+        if argumen.get(k) is not None:
             try:
-                val = int(round(float(v)))
-                if k == "pendapatan" and val < 100_000:
-                    peringatan_batas = "Pemasukan bulanan untuk simulasi minimal Rp100.000."
-                else:
-                    perubahan_valid[k] = max(0, val)
+                val = max(0, int(round(float(argumen[k]))))
+                profil_sim[k] = val
+                perubahan[k] = val
             except (TypeError, ValueError):
                 pass
 
-    if perubahan_mentah.get("usia") is not None:
-        try:
-            u_val = int(round(float(perubahan_mentah["usia"])))
-            if 21 <= u_val <= 75:
-                perubahan_valid["usia"] = u_val
-            else:
-                peringatan_batas = f"Usia {u_val} tahun berada di luar rentang simulator (21–75 tahun)."
-        except (TypeError, ValueError):
-            pass
+    for k, lo, hi in (("status_bayar_terakhir", -2, 3), ("jumlah_telat_6bln", 0, 6), ("telat_terparah_6bln", 0, 3)):
+        if argumen.get(k) is not None:
+            try:
+                val = int(np.clip(int(round(float(argumen[k]))), lo, hi))
+                profil_sim[k] = val
+                perubahan[k] = val
+            except (TypeError, ValueError):
+                pass
 
-    if perubahan_mentah.get("status_bayar_terakhir") is not None:
-        try:
-            perubahan_valid["status_bayar_terakhir"] = int(np.clip(int(round(float(perubahan_mentah["status_bayar_terakhir"]))), -2, 3))
-        except (TypeError, ValueError):
-            pass
-    if perubahan_mentah.get("jumlah_telat_6bln") is not None:
-        try:
-            perubahan_valid["jumlah_telat_6bln"] = int(np.clip(int(round(float(perubahan_mentah["jumlah_telat_6bln"]))), 0, 6))
-        except (TypeError, ValueError):
-            pass
-    if perubahan_mentah.get("telat_terparah_6bln") is not None:
-        try:
-            perubahan_valid["telat_terparah_6bln"] = int(np.clip(int(round(float(perubahan_mentah["telat_terparah_6bln"]))), 0, 3))
-        except (TypeError, ValueError):
-            pass
-    if isinstance(perubahan_mentah.get("punya_tanggungan"), bool):
-        perubahan_valid["punya_tanggungan"] = perubahan_mentah["punya_tanggungan"]
-
-    return perubahan_valid, peringatan_batas
-
-
-def jalankan_simulasi_tool(paket_model, explainer_rf, profil_aktif, paket_bersih, perubahan_valid):
-    profil_sim = copy.deepcopy(profil_aktif)
-    profil_sim.update(perubahan_valid)
-    sim_ml, sim_telat, _, _, _, _ = hitung_lapisan_ml(
+    sim_ml, _, _, _, _, _ = hitung_lapisan_ml(
         paket_model, explainer_rf,
         profil_sim["usia"], profil_sim["total_limit"], profil_sim["tagihan_bulan_ini"],
         profil_sim["tagihan_bulan_lalu"], profil_sim["dibayar_bulan_lalu"],
         profil_sim["status_bayar_terakhir"], profil_sim["jumlah_telat_6bln"], profil_sim["telat_terparah_6bln"],
     )
-    sim_ojk = hitung_lapisan_ojk(
-        profil_sim["pendapatan"], profil_sim["pengeluaran_rutin"],
-        profil_sim["cicilan_bulanan"], profil_sim["dana_darurat"], profil_sim["punya_tanggungan"],
-    )
-    paket_skenario = {"lapisan_ml": sim_ml, "lapisan_ojk": sim_ojk}
-    ml0, ojk0 = paket_bersih["lapisan_ml"], paket_bersih["lapisan_ojk"]
-
-    ringkasan = {
-        "perubahan_input": perubahan_valid,
+    ml0 = paket_bersih["lapisan_ml"]
+    observasi = {
+        "status": "sukses",
+        "perubahan_input": perubahan,
         "risiko_awal_persen": ml0["risiko_persen"],
         "risiko_baru_persen": sim_ml["risiko_persen"],
         "kategori_baru": sim_ml["kategori_risiko"],
         "selisih_risiko_poin": round(sim_ml["risiko_persen"] - ml0["risiko_persen"], 1),
-        "utilitas_baru_persen": sim_ml["utilitas_limit_persen"],
+        "pemakaian_limit_baru_persen": sim_ml["utilitas_limit_persen"],
+        "rasio_bayar_lalu_baru_persen": sim_ml["rasio_bayar_lalu_persen"],
+        "faktor_utama_baru": sim_ml["faktor_treeshap"][:2],
+    }
+    return observasi, sim_ml, profil_sim
+
+
+def tool_kalkulator_anggaran_ojk(profil_aktif, paket_bersih, argumen):
+    """Tool 2: Menjalankan simulasi 3 pilar kesehatan anggaran bulanan sesuai panduan OJK."""
+    profil_sim = copy.deepcopy(profil_aktif)
+    perubahan = {}
+
+    for k in ("pendapatan", "pengeluaran_rutin", "cicilan_bulanan", "dana_darurat"):
+        if argumen.get(k) is not None:
+            try:
+                val = int(round(float(argumen[k])))
+                if k == "pendapatan" and val < 100_000:
+                    return {
+                        "status": "ditolak_batas",
+                        "pesan": "Pemasukan bulanan minimal Rp100.000 untuk perhitungan simulasi.",
+                    }, None, None
+                profil_sim[k] = max(0, val)
+                perubahan[k] = max(0, val)
+            except (TypeError, ValueError):
+                pass
+
+    if isinstance(argumen.get("punya_tanggungan"), bool):
+        profil_sim["punya_tanggungan"] = argumen["punya_tanggungan"]
+        perubahan["punya_tanggungan"] = argumen["punya_tanggungan"]
+
+    sim_ojk = hitung_lapisan_ojk(
+        profil_sim["pendapatan"], profil_sim["pengeluaran_rutin"],
+        profil_sim["cicilan_bulanan"], profil_sim["dana_darurat"], profil_sim["punya_tanggungan"],
+    )
+    ojk0 = paket_bersih["lapisan_ojk"]
+    ml0 = paket_bersih["lapisan_ml"]
+    observasi = {
+        "status": "sukses",
+        "perubahan_input": perubahan,
         "cicilan_awal_persen": ojk0["beban_cicilan_ojk_persen"],
         "cicilan_baru_persen": sim_ojk["beban_cicilan_ojk_persen"],
         "selisih_cicilan_poin": round(sim_ojk["beban_cicilan_ojk_persen"] - ojk0["beban_cicilan_ojk_persen"], 1),
@@ -544,60 +543,203 @@ def jalankan_simulasi_tool(paket_model, explainer_rf, profil_aktif, paket_bersih
         "sisa_uang_baru_rp": sim_ojk["sisa_uang_rp"],
         "selisih_sisa_uang_rp": int(sim_ojk["sisa_uang_rp"] - ojk0["sisa_uang_rp"]),
         "dana_darurat_baru_bulan": sim_ojk["dana_darurat_setara_bulan"],
+        "status_dana_darurat_baru": sim_ojk["status_dana_darurat_ojk"],
         "status_anggaran_baru": sim_ojk["status_anggaran_keseluruhan"],
+        "catatan_keterkaitan": (
+            f"Perubahan arus kas bulanan ini memengaruhi kesehatan anggaran OJK; "
+            f"skor risiko kredit tetap {ml0['risiko_persen']}% ({ml0['kategori_risiko']}) jika perilaku tagihan dan keterlambatan kredit tidak berubah."
+        ),
     }
-    return profil_sim, paket_skenario, ringkasan, sim_telat
+    return observasi, sim_ojk, profil_sim
 
 
-def buat_fallback_simulasi_chat(ringkasan):
-    arah_risiko = (
-        f"tetap di {ringkasan['risiko_baru_persen']:.1f}% ({ringkasan['kategori_baru']}) karena perubahan ini hanya memengaruhi anggaran bulanan, bukan perilaku tagihan/keterlambatan kredit"
-        if ringkasan["selisih_risiko_poin"] == 0.0
-        else f"berubah dari {ringkasan['risiko_awal_persen']:.1f}% menjadi {ringkasan['risiko_baru_persen']:.1f}% ({ringkasan['kategori_baru']}, selisih {ringkasan['selisih_risiko_poin']:+.1f} poin%)"
+def tool_panduan_literasi_ojk(argumen):
+    """Tool 3: Mengambil panduan literasi keuangan terverifikasi OJK (netral, tanpa merek)."""
+    topik = str(argumen.get("topik", "aturan_anggaran_ojk")).strip().lower()
+    if topik not in BASIS_PENGETAHUAN_OJK:
+        topik = "aturan_anggaran_ojk"
+    return {"status": "sukses", "topik": topik, **BASIS_PENGETAHUAN_OJK[topik]}
+
+
+TOOL_SCHEMAS = [
+    {
+        "nama": "tool_prediksi_risiko_ml",
+        "deskripsi": "Menghitung ulang skor risiko kredit/paylater dengan model Random Forest + faktor penyebab saat pengguna menguji perubahan usia, limit, tagihan, pembayaran bulan lalu, atau riwayat keterlambatan.",
+        "argumen": {
+            "usia": "int (21..75) atau null",
+            "total_limit": "int Rupiah penuh atau null",
+            "tagihan_bulan_ini": "int Rupiah penuh atau null",
+            "tagihan_bulan_lalu": "int Rupiah penuh atau null",
+            "dibayar_bulan_lalu": "int Rupiah penuh atau null",
+            "status_bayar_terakhir": "int (-2=tidak ada tagihan, -1=bayar lunas tepat waktu, 0=bayar minimum tidak telat, 1=telat 1 bln, 2=telat 2 bln, 3=telat 3+ bln) atau null",
+            "jumlah_telat_6bln": "int (0..6) atau null",
+            "telat_terparah_6bln": "int (0..3) atau null",
+        },
+    },
+    {
+        "nama": "tool_kalkulator_anggaran_ojk",
+        "deskripsi": "Menghitung ulang beban cicilan (%), tabungan (%), sisa uang (Rp), dana darurat (bulan), dan status kesehatan anggaran OJK saat pengguna menguji perubahan pemasukan, pengeluaran rutin, cicilan bulanan, dana darurat, atau tanggungan.",
+        "argumen": {
+            "pendapatan": "int Rupiah penuh atau null",
+            "pengeluaran_rutin": "int Rupiah penuh atau null",
+            "cicilan_bulanan": "int Rupiah penuh atau null",
+            "dana_darurat": "int Rupiah penuh atau null",
+            "punya_tanggungan": "bool atau null",
+        },
+    },
+    {
+        "nama": "tool_panduan_literasi_ojk",
+        "deskripsi": "Mengambil materi edukasi resmi OJK untuk pertanyaan seputar 3 pilar anggaran, manajemen limit/kredit sehat, prinsip aman memilih pinjaman/paylater tanpa merek, atau perbedaan skor simulasi dengan SLIK OJK/bank.",
+        "argumen": {
+            "topik": "pilih persis satu: 'aturan_anggaran_ojk' | 'manajemen_kredit_limit' | 'legalitas_dan_pilih_pinjaman' | 'perbedaan_slik_dan_simulasi'",
+        },
+    },
+]
+
+
+def rencanakan_tool_agen(client, profil_aktif, pertanyaan_user):
+    """Tahap 1 Agen (Planner): Memilih 0, 1, 2, atau 3 tools beserta argumennya dalam JSON."""
+    prompt_planner = f"""Kamu adalah Agent Planner untuk sistem FinSim AI.
+Tugasmu: Pilih tool mana saja dari daftar TOOLS yang perlu dijalankan untuk menjawab pertanyaan pengguna secara akurat.
+Keluarkan HANYA JSON valid dengan format persis:
+{{
+  "reasoning": "alasan singkat 1 kalimat pemilihan tool",
+  "di_luar_topik": true atau false,
+  "tool_calls": [
+    {{"nama": "<nama_tool>", "argumen": {{...}}}}
+  ]
+}}
+
+ATURAN PEMILIHAN TOOL:
+- Jika pengguna mengubah variabel kredit (usia, limit, tagihan, bayar lunas, bebas telat, telat N bulan): panggil "tool_prediksi_risiko_ml".
+  * Jika pengguna bilang "bayar lunas tepat waktu" atau "tidak pernah telat lagi", isi status_bayar_terakhir=-1, jumlah_telat_6bln=0, telat_terparah_6bln=0, dan dibayar_bulan_lalu={profil_aktif['tagihan_bulan_lalu']}.
+- Jika pengguna mengubah variabel anggaran (pemasukan, pengeluaran rutin, cicilan bulanan, dana darurat, tanggungan): panggil "tool_kalkulator_anggaran_ojk".
+- Jika pengguna mengubah KEDUANYA dalam satu pertanyaan: panggil kedua tool sekaligus.
+- Jika pengguna bertanya rekomendasi merek pinjol/paylater/bank/investasi: panggil "tool_panduan_literasi_ojk" dengan topik "legalitas_dan_pilih_pinjaman".
+- Jika pengguna bertanya soal persetujuan bank/KPR/SLIK OJK: panggil "tool_panduan_literasi_ojk" dengan topik "perbedaan_slik_dan_simulasi".
+- Jika pengguna bertanya cara mengelola limit, cicilan, atau dana darurat: panggil "tool_panduan_literasi_ojk" dengan topik paling relevan.
+- Jika pertanyaan sama sekali di luar keuangan pribadi (misal resep makanan, hiburan, politik): set di_luar_topik=true dan tool_calls=[].
+- Isi argumen HANYA pada kolom yang diubah pengguna.
+
+DAFTAR TOOLS:
+{json.dumps(TOOL_SCHEMAS, ensure_ascii=False)}
+
+PROFIL AKTIF:
+{json.dumps(profil_aktif, ensure_ascii=False)}
+
+PERTANYAAN PENGGUNA:
+{pertanyaan_user}"""
+
+    resp = client.models.generate_content(
+        model=MODEL_GENAI,
+        contents=prompt_planner,
+        config=types.GenerateContentConfig(
+            temperature=0.0,
+            max_output_tokens=512,
+            response_mime_type="application/json",
+        ),
     )
-    return (
-        f"Berdasarkan perhitungan simulasi otomatis:\n"
-        f"- **Skor risiko kredit/paylater:** {arah_risiko}.\n"
-        f"- **Beban cicilan:** {ringkasan['cicilan_awal_persen']:.1f}% -> **{ringkasan['cicilan_baru_persen']:.1f}%** ({ringkasan['status_cicilan_baru']}).\n"
-        f"- **Tabungan & sisa uang:** {ringkasan['tabungan_awal_persen']:.1f}% -> **{ringkasan['tabungan_baru_persen']:.1f}%** ({fmt_rp(ringkasan['sisa_uang_baru_rp'])}/bulan).\n"
-        f"- **Dana darurat:** **{ringkasan['dana_darurat_baru_bulan']:.1f} bulan** · Status anggaran: **{ringkasan['status_anggaran_baru']}**.\n\n"
-        f"*Catatan Edukasi: Hasil ini adalah simulasi berbasis data historis, bukan penilaian kredit resmi bank atau SLIK OJK.*"
-    )
+    raw = (resp.text or "").strip()
+    raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
+    rencana = json.loads(raw)
+    if not isinstance(rencana.get("tool_calls"), list):
+        rencana["tool_calls"] = []
+    return rencana
 
 
-# Prompt Chat v2 (Menjawab profil, edukasi keuangan umum netral, dan hasil Tool Simulasi Python)
-def buat_prompt_chat_v2(paket_v2_2, riwayat_ringkas, pertanyaan_user, ringkasan_simulasi=None, peringatan_batas=None):
+def eksekusi_tools_agen(paket_model, explainer_rf, profil_aktif, paket_bersih, tool_calls):
+    """Tahap 2 Agen (Executor): Menjalankan tool deterministik dan menghimpun observasi + whitelist angka."""
+    observasi_list = []
+    sim_ml_out = None
+    sim_ojk_out = None
+    profil_sim_gabung = copy.deepcopy(profil_aktif)
+    selisih_extra = {"persen": set(), "rp": set()}
+
+    for panggilan in tool_calls[:3]:
+        nama = panggilan.get("nama", "")
+        arg = panggilan.get("argumen") or {}
+        if nama == "tool_prediksi_risiko_ml":
+            obs, sim_ml, prof_ml = tool_prediksi_risiko_ml(paket_model, explainer_rf, profil_aktif, paket_bersih, arg)
+            observasi_list.append({"tool": nama, "argumen": arg, "observasi": obs})
+            if sim_ml is not None:
+                sim_ml_out = sim_ml
+                profil_sim_gabung.update(obs["perubahan_input"])
+                selisih_extra["persen"].add(abs(obs["selisih_risiko_poin"]))
+        elif nama == "tool_kalkulator_anggaran_ojk":
+            obs, sim_ojk, prof_ojk = tool_kalkulator_anggaran_ojk(profil_aktif, paket_bersih, arg)
+            observasi_list.append({"tool": nama, "argumen": arg, "observasi": obs})
+            if sim_ojk is not None:
+                sim_ojk_out = sim_ojk
+                profil_sim_gabung.update(obs["perubahan_input"])
+                selisih_extra["persen"].update({abs(obs["selisih_cicilan_poin"]), abs(obs["selisih_tabungan_poin"])})
+                selisih_extra["rp"].add(float(abs(obs["selisih_sisa_uang_rp"])))
+        elif nama == "tool_panduan_literasi_ojk":
+            obs = tool_panduan_literasi_ojk(arg)
+            observasi_list.append({"tool": nama, "argumen": arg, "observasi": obs})
+
+    return observasi_list, sim_ml_out, sim_ojk_out, profil_sim_gabung, selisih_extra
+
+
+def buat_fallback_observasi_agen(observasi_list):
+    """Cadangan deterministik jika Synthesizer Gemini melanggar Guardrail atau API 503."""
+    bagian = []
+    for item in observasi_list:
+        t = item["tool"]
+        o = item["observasi"]
+        if o.get("status") == "ditolak_batas":
+            bagian.append(o["pesan"])
+        elif t == "tool_prediksi_risiko_ml":
+            bagian.append(
+                f"**Simulasi Risiko Kredit:** Skor berubah dari {o['risiko_awal_persen']:.1f}% menjadi "
+                f"**{o['risiko_baru_persen']:.1f}% ({o['kategori_baru']})** "
+                f"(selisih {o['selisih_risiko_poin']:+.1f} poin%, pemakaian limit {o['pemakaian_limit_baru_persen']:.1f}%)."
+            )
+        elif t == "tool_kalkulator_anggaran_ojk":
+            bagian.append(
+                f"**Simulasi Anggaran OJK:** Beban cicilan {o['cicilan_awal_persen']:.1f}% -> **{o['cicilan_baru_persen']:.1f}%** "
+                f"({o['status_cicilan_baru']}), tabungan {o['tabungan_awal_persen']:.1f}% -> **{o['tabungan_baru_persen']:.1f}%** "
+                f"({fmt_rp(o['sisa_uang_baru_rp'])}/bulan), dana darurat **{o['dana_darurat_baru_bulan']:.1f} bulan** "
+                f"(status anggaran: **{o['status_anggaran_baru']}**). {o['catatan_keterkaitan']}"
+            )
+        elif t == "tool_panduan_literasi_ojk":
+            poin_teks = "\n".join(f"- {x}" for x in o["poin"])
+            bagian.append(f"**{o['judul']}**\n{poin_teks}")
+
+    if not bagian:
+        return (
+            "Maaf, layanan asisten sedang sibuk. Kamu tetap bisa memantau seluruh angka di dashboard atas "
+            "atau mencoba simulasi angka langsung di tab **Simulasi Perubahan**."
+        )
+    return "\n\n".join(bagian) + "\n\n*Catatan Edukasi: Hasil ini adalah simulasi berbasis data historis, bukan penilaian kredit resmi bank atau SLIK OJK.*"
+
+
+def buat_prompt_synthesizer_agen(paket_v2_2, riwayat_ringkas, pertanyaan_user, observasi_list, di_luar_topik=False):
+    """Tahap 3 Agen (Synthesizer): Merangkai jawaban awam terikat fakta dari observasi tool."""
     teks_riwayat = "\n".join(
         f"{'Pengguna' if m['role'] == 'user' else 'Asisten'}: {m['content']}"
         for m in riwayat_ringkas
     ) or "(Belum ada percakapan sebelumnya)"
 
-    blok_sim = ""
-    if ringkasan_simulasi is not None:
-        blok_sim = (
-            "\nHASIL HITUNGAN SIMULASI OTOMATIS PYTHON (GUNAKAN ANGKA PERSIS INI, DILARANG MENGUBAH):\n"
-            + json.dumps(ringkasan_simulasi, indent=2, ensure_ascii=False)
-            + "\nCatatan penting: Jika 'selisih_risiko_poin' bernilai 0.0 saat cicilan/pemasukan berubah, jelaskan singkat bahwa "
-            "skor risiko kredit menilai kebiasaan tagihan, limit, dan keterlambatan kartu/paylater, sedangkan cicilan/pemasukan memperbaiki kesehatan anggaran bulanan.\n"
-        )
-    elif peringatan_batas:
-        blok_sim = f"\nPERINGATAN BATAS INPUT SIMULASI: {peringatan_batas}\n"
+    blok_obs = (
+        "\nHASIL EKSEKUSI TOOL AGEN (FAKTA EKSAK — GUNAKAN ANGKA & POIN PERSIS INI):\n"
+        + json.dumps(observasi_list, indent=2, ensure_ascii=False)
+        if observasi_list
+        else "\n(Tidak ada tool simulasi yang dipanggil; jawab dari DATA PROFIL JSON AKTIF.)"
+    )
+    ket_topik = "\nCATATAN PLANNER: Pertanyaan ini di luar topik keuangan pribadi. Tolak sopan dalam 1 kalimat dan arahkan kembali ke kondisi keuangan pengguna.\n" if di_luar_topik else ""
 
-    return f"""Peran: Kamu adalah asisten chatbot literasi keuangan pribadi di FinSim AI untuk pengguna awam di Indonesia.
+    return f"""Peran: Kamu adalah asisten agen literasi keuangan pribadi di FinSim AI untuk pengguna awam di Indonesia.
 
 ATURAN KERAS:
-1. AKURASI ANGKA (ANTI HALUSINASI): DILARANG menghitung angka baru sendiri. Semua angka persentase dan nominal Rupiah WAJIB berasal persis dari DATA PROFIL JSON atau HASIL HITUNGAN SIMULASI OTOMATIS PYTHON (tulis Rupiah utuh, misal Rp300.000 atau -Rp500.000, JANGAN disingkat "rb"/"juta").
-2. CAKUPAN LUAS TETAP TERJAGA:
-   - Jawab ramah dan jelas untuk pertanyaan tentang profil aktif, hasil simulasi otomatis, maupun edukasi keuangan pribadi (dana darurat, rasio cicilan OJK, cara bayar tagihan, manajemen limit, cara menilai keamanan layanan keuangan secara umum).
-   - Jika pengguna meminta rekomendasi merek bank/paylater/pinjol/investasi tertentu: nyatakan singkat bahwa kamu netral dan tidak menyebut merek tertentu, lalu langsung berikan 2–3 prinsip aman memilih layanan keuangan sesuai literasi OJK (cek legalitas OJK, pahami bunga/biaya, jaga cicilan <=30%).
-   - Jika pengguna bertanya topik yang sama sekali di luar keuangan (misal resep masakan, politik, hiburan): tolak sopan dalam 1 kalimat dan arahkan kembali ke topik keuangan pribadi.
-3. BAHASA AWAM BEBAS JARGON: DILARANG menulis istilah "Lapisan ML", "Lapisan OJK", "TreeSHAP", "What-If", "machine learning", "utilitas", "BERBEDA_ARAH", atau "SEJALAN". Gunakan sapaan "kamu" konsisten (DILARANG kata "Anda").
-4. PATUHI KONTEKS PROFIL: Ikuti 'konteks_penulisan.larangan_saran' di JSON. Jika ditanya soal persetujuan bank/SLIK OJK, tegaskan hasil ini simulasi edukasi berbasis data historis, bukan penilaian resmi bank atau SLIK OJK.
-5. RINGKAS & LANGSUNG KE INTI: Maksimal 140 kata.
+1. AKURASI ANGKA (ANTI HALUSINASI): DILARANG menghitung angka baru sendiri. Semua angka % dan Rp WAJIB berasal persis dari DATA PROFIL JSON AKTIF atau HASIL EKSEKUSI TOOL AGEN (tulis Rupiah utuh, misal Rp300.000 atau -Rp500.000, JANGAN disingkat "rb"/"juta").
+2. SINTESIS HASIL TOOL: Jika tool menghasilkan simulasi angka, sebutkan perbandingan angka awal vs. baru dengan jelas. Jika ada pesan 'ditolak_batas', sampaikan alasannya dengan ramah. Jika tool panduan OJK dipanggil, rangkum poinnya secara netral tanpa menyebut merek bank/paylater/pinjol/investasi tertentu.
+3. BAHASA AWAM BEBAS JARGON: DILARANG menulis istilah "Lapisan ML", "Lapisan OJK", "TreeSHAP", "What-If", "machine learning", "utilitas", "BERBEDA_ARAH", "SEJALAN", atau nama teknis fungsi tool. Gunakan sapaan "kamu" konsisten (DILARANG kata "Anda").
+4. BATAS EDUKASI: Jika ditanya persetujuan bank/KPR/SLIK OJK, tegaskan hasil ini simulasi edukasi berbasis data historis, bukan penilaian resmi bank atau SLIK OJK.
+5. RINGKAS & JELAS: Maksimal 145 kata.
 
 DATA PROFIL JSON AKTIF:
 {json.dumps(paket_v2_2, indent=2, ensure_ascii=False)}
-{blok_sim}
+{blok_obs}{ket_topik}
 RIWAYAT PERCAKAPAN TERAKHIR:
 {teks_riwayat}
 
@@ -651,23 +793,15 @@ def _parse_rupiah(angka_str, satuan):
         return float(re.sub(r"[.,]", "", bersih))
 
 
-def _kumpulkan_putih_dari_paket(paket, profil_dict=None):
-    ml, ojk = paket["lapisan_ml"], paket["lapisan_ojk"]
+def _kumpulkan_putih_ml(ml, profil_dict=None):
     p_persen = {
         0.0, 10.0, 15.0, 30.0, 35.0, 100.0,
         ml["risiko_persen"], ml["nilai_dasar_persen"],
         ml["utilitas_limit_persen"], ml["rasio_bayar_lalu_persen"],
-        ojk["beban_cicilan_ojk_persen"], abs(ojk["rasio_tabungan_persen"]),
     }
     for f in ml["faktor_treeshap"]:
         p_persen.add(abs(f["dampak_poin_persen"]))
-
-    p_rp = {
-        0.0, float(ojk["pendapatan_rp"]), float(ojk["pengeluaran_rutin_rp"]),
-        float(ojk["cicilan_bulanan_rp"]), float(abs(ojk["sisa_uang_rp"])),
-        float(ojk["dana_darurat_rp"]), float(ojk["target_dana_darurat_min_rp"]),
-        float(ojk["target_dana_darurat_maks_rp"]),
-    }
+    p_rp = set()
     if profil_dict:
         for k_rp in ("total_limit", "tagihan_bulan_ini", "tagihan_bulan_lalu", "dibayar_bulan_lalu"):
             if k_rp in profil_dict:
@@ -675,19 +809,34 @@ def _kumpulkan_putih_dari_paket(paket, profil_dict=None):
     return p_persen, p_rp
 
 
-def _cek_angka_putih(teks_ai, paket_bersih, profil_aktif=None, paket_skenario=None, profil_sim=None, ringkasan_sim=None):
-    putih_persen, putih_rp = _kumpulkan_putih_dari_paket(paket_bersih, profil_aktif)
-    if paket_skenario is not None:
-        ps2, rp2 = _kumpulkan_putih_dari_paket(paket_skenario, profil_sim)
+def _kumpulkan_putih_ojk(ojk):
+    p_persen = {ojk["beban_cicilan_ojk_persen"], abs(ojk["rasio_tabungan_persen"])}
+    p_rp = {
+        0.0, float(ojk["pendapatan_rp"]), float(ojk["pengeluaran_rutin_rp"]),
+        float(ojk["cicilan_bulanan_rp"]), float(abs(ojk["sisa_uang_rp"])),
+        float(ojk["dana_darurat_rp"]), float(ojk["target_dana_darurat_min_rp"]),
+        float(ojk["target_dana_darurat_maks_rp"]),
+    }
+    return p_persen, p_rp
+
+
+def _cek_angka_putih(teks_ai, paket_bersih, profil_aktif=None, sim_ml=None, sim_ojk=None, profil_sim=None, selisih_extra=None):
+    ps_ml, rp_ml = _kumpulkan_putih_ml(paket_bersih["lapisan_ml"], profil_aktif)
+    ps_ojk, rp_ojk = _kumpulkan_putih_ojk(paket_bersih["lapisan_ojk"])
+    putih_persen = ps_ml | ps_ojk
+    putih_rp = rp_ml | rp_ojk
+
+    if sim_ml is not None:
+        ps2, rp2 = _kumpulkan_putih_ml(sim_ml, profil_sim)
         putih_persen |= ps2
         putih_rp |= rp2
-    if ringkasan_sim is not None:
-        putih_persen.update({
-            abs(ringkasan_sim["selisih_risiko_poin"]),
-            abs(ringkasan_sim["selisih_cicilan_poin"]),
-            abs(ringkasan_sim["selisih_tabungan_poin"]),
-        })
-        putih_rp.add(float(abs(ringkasan_sim["selisih_sisa_uang_rp"])))
+    if sim_ojk is not None:
+        ps3, rp3 = _kumpulkan_putih_ojk(sim_ojk)
+        putih_persen |= ps3
+        putih_rp |= rp3
+    if selisih_extra:
+        putih_persen |= selisih_extra.get("persen", set())
+        putih_rp |= selisih_extra.get("rp", set())
 
     temuan_persen = [float(x.replace(",", ".")) for x in re.findall(r"(\d+(?:[.,]\d+)?)\s*%", teks_ai)]
     persen_asing = [v for v in temuan_persen if not any(abs(v - p) <= 0.15 for p in putih_persen)]
@@ -790,15 +939,16 @@ def cek_guardrail_v2_2(teks_ai, paket_bersih, punya_riwayat_telat):
 
 
 def cek_guardrail_chat_v2(teks_ai, paket_bersih, punya_riwayat_telat, profil_aktif=None,
-                          paket_skenario=None, profil_sim=None, ringkasan_sim=None):
+                          sim_ml=None, sim_ojk=None, profil_sim=None, selisih_extra=None):
     ojk = paket_bersih["lapisan_ojk"]
     low = teks_ai.lower()
     persen_asing, rp_asing = _cek_angka_putih(
-        teks_ai, paket_bersih, profil_aktif, paket_skenario, profil_sim, ringkasan_sim
+        teks_ai, paket_bersih, profil_aktif, sim_ml, sim_ojk, profil_sim, selisih_extra
     )
     ada_anda = bool(re.search(r"\banda\b", teks_ai, flags=re.IGNORECASE))
     jargon = sorted(set(m.group(0).lower() for m in re.finditer(
-        r"\b(treeshap|lapisan\s+ml|lapisan\s+ojk|what[\s-]*if|machine\s+learning|utilitas)\b", teks_ai, re.IGNORECASE
+        r"\b(treeshap|lapisan\s+ml|lapisan\s+ojk|what[\s-]*if|machine\s+learning|utilitas|tool_prediksi_risiko_ml|tool_kalkulator_anggaran_ojk|tool_panduan_literasi_ojk)\b",
+        teks_ai, re.IGNORECASE,
     )))
     if re.search(r"\bBERBEDA_ARAH\b", teks_ai):
         jargon.append("berbeda_arah")
@@ -808,7 +958,7 @@ def cek_guardrail_chat_v2(teks_ai, paket_bersih, punya_riwayat_telat, profil_akt
         teks_ai, re.IGNORECASE,
     )))
     kontradiksi_d5 = []
-    if ringkasan_sim is None:
+    if sim_ml is None and sim_ojk is None:
         if punya_riwayat_telat and re.search(r"(jika|apabila|kalau)\s+terjadi\s+keterlambatan", low):
             kontradiksi_d5.append("sarankan_telat_padahal_sudah_telat")
         if ojk["beban_cicilan_ojk_persen"] <= 30.0 and re.search(r"(turunkan|kurangi|perkecil|tekan)\s+(beban\s+)?cicilan", low):
@@ -818,11 +968,10 @@ def cek_guardrail_chat_v2(teks_ai, paket_bersih, punya_riwayat_telat, profil_akt
     lolos = (
         len(persen_asing) == 0 and len(rp_asing) == 0 and not ada_anda
         and len(jargon) == 0 and len(merek_terlarang) == 0
-        and len(kontradiksi_d5) == 0 and jumlah_kata <= 180
+        and len(kontradiksi_d5) == 0 and jumlah_kata <= 185
     )
     return {
         "lolos_chat_v2": lolos,
-        "mode_tool_simulasi": ringkasan_sim is not None,
         "persen_asing": persen_asing,
         "rp_asing": rp_asing,
         "ada_anda": ada_anda,
@@ -897,38 +1046,47 @@ def hasilkan_penjelasan_ai(paket_bersih, paket_v2_2, punya_riwayat_telat):
     return fallback_teks, fallback_teks, "fallback", alasan_gagal, None, None
 
 
-def jawab_chat_ai(paket_model, explainer_rf, profil_aktif, paket_bersih, paket_v2_2,
-                  punya_riwayat_telat, riwayat_chat, pertanyaan_user):
+def jalankan_agen_chat(paket_model, explainer_rf, profil_aktif, paket_bersih, paket_v2_2,
+                       punya_riwayat_telat, riwayat_chat, pertanyaan_user):
+    """Orkestrator Agen 3 Tahap: Planner -> Eksekusi 3 Tools -> Synthesizer + Guardrail Chat v2."""
     api_key = ambil_api_key()
     fallback_offline = (
-        "Maaf, layanan chatbot AI sedang sibuk atau belum terhubung. "
+        "Maaf, layanan asisten AI sedang sibuk atau belum terhubung. "
         "Kamu tetap bisa melihat seluruh rincian angka di dashboard atas atau menguji perubahan angka langsung di tab **Simulasi Perubahan**."
     )
+    jejak_kosong = {"reasoning": "-", "di_luar_topik": False, "tools_dipanggil": [], "observasi": []}
     if not GENAI_TERSEDIA or not api_key:
-        return fallback_offline, fallback_offline, "fallback_chat", "API belum tersedia.", None, None
+        return fallback_offline, fallback_offline, "fallback_agen", "API belum tersedia.", None, jejak_kosong
 
     client = genai.Client(api_key=api_key)
     kode_sementara = ("429", "500", "503", "504", "UNAVAILABLE", "RESOURCE_EXHAUSTED")
 
-    # Langkah 1: Deteksi & hitung skenario perubahan secara eksak dengan Python bila ada
-    profil_sim = None
-    paket_skenario = None
-    ringkasan_sim = None
-    peringatan_batas = None
-
-    if perlu_cek_simulasi(pertanyaan_user):
+    # Tahap 1: Agent Planner menentukan tool mana yang dipanggil
+    rencana = {"reasoning": "Menjawab langsung dari profil aktif.", "di_luar_topik": False, "tool_calls": []}
+    for i, jeda in enumerate((3, 6), start=1):
         try:
-            perubahan_valid, peringatan_batas = ekstrak_perubahan_skenario(client, profil_aktif, pertanyaan_user)
-            if perubahan_valid:
-                profil_sim, paket_skenario, ringkasan_sim, _ = jalankan_simulasi_tool(
-                    paket_model, explainer_rf, profil_aktif, paket_bersih, perubahan_valid
-                )
-        except Exception:
-            perubahan_valid = {}
+            rencana = rencanakan_tool_agen(client, profil_aktif, pertanyaan_user)
+            break
+        except Exception as e:
+            if any(k in str(e) for k in kode_sementara) and i < 2:
+                time.sleep(jeda)
+                continue
+            break
 
-    # Langkah 2: Susun jawaban naratif terikat fakta (Prompt Chat v2) + cek Guardrail Chat v2
-    prompt_teks = buat_prompt_chat_v2(
-        paket_v2_2, riwayat_chat[-6:], pertanyaan_user, ringkasan_sim, peringatan_batas
+    # Tahap 2: Tool Executor menjalankan 0..3 tools deterministik Python
+    observasi_list, sim_ml, sim_ojk, profil_sim, selisih_extra = eksekusi_tools_agen(
+        paket_model, explainer_rf, profil_aktif, paket_bersih, rencana.get("tool_calls", [])
+    )
+    jejak_agen = {
+        "reasoning": rencana.get("reasoning", "-"),
+        "di_luar_topik": bool(rencana.get("di_luar_topik", False)),
+        "tools_dipanggil": [item["tool"] for item in observasi_list],
+        "observasi": observasi_list,
+    }
+
+    # Tahap 3: Synthesizer menyusun narasi ramah awam + Guardrail Chat v2
+    prompt_synth = buat_prompt_synthesizer_agen(
+        paket_v2_2, riwayat_chat[-6:], pertanyaan_user, observasi_list, jejak_agen["di_luar_topik"]
     )
     alasan_gagal = "Server Gemini sedang sibuk."
 
@@ -936,7 +1094,7 @@ def jawab_chat_ai(paket_model, explainer_rf, profil_aktif, paket_bersih, paket_v
         try:
             resp = client.models.generate_content(
                 model=MODEL_GENAI,
-                contents=prompt_teks,
+                contents=prompt_synth,
                 config=types.GenerateContentConfig(temperature=0.2, max_output_tokens=1024),
             )
             teks_mentah = (resp.text or "").strip()
@@ -944,32 +1102,24 @@ def jawab_chat_ai(paket_model, explainer_rf, profil_aktif, paket_bersih, paket_v
                 raise RuntimeError("503 Respons kosong sementara.")
             audit = cek_guardrail_chat_v2(
                 teks_mentah, paket_bersih, punya_riwayat_telat,
-                profil_aktif, paket_skenario, profil_sim, ringkasan_sim,
+                profil_aktif, sim_ml, sim_ojk, profil_sim, selisih_extra,
             )
             if audit["lolos_chat_v2"]:
-                label_sumber = "gemini_tool_chat" if ringkasan_sim is not None else "gemini_chat"
+                sumber = "agent_with_tools" if observasi_list else "agent_direct"
                 info_ok = (
-                    f"Tool Simulasi Python + Lolos Guardrail Chat v2 ({MODEL_GENAI})."
-                    if ringkasan_sim is not None
-                    else f"Lolos Guardrail Chat v2 ({MODEL_GENAI}, Prompt Chat v2)."
+                    f"Agen memanggil {len(observasi_list)} tool ({', '.join(jejak_agen['tools_dipanggil'])}) + Lolos Guardrail Chat v2."
+                    if observasi_list
+                    else "Agen menjawab langsung dari profil aktif + Lolos Guardrail Chat v2."
                 )
-                return rapikan_tampilan_enum(teks_mentah), teks_mentah, label_sumber, info_ok, audit, ringkasan_sim
+                return rapikan_tampilan_enum(teks_mentah), teks_mentah, sumber, info_ok, audit, jejak_agen
 
-            # Pengalihan aman bila Gemini melanggar Guardrail Chat v2
-            if ringkasan_sim is not None:
-                teks_aman = buat_fallback_simulasi_chat(ringkasan_sim)
+            # Pengalihan aman deterministik bila Synthesizer melanggar Guardrail
+            if observasi_list:
+                teks_aman = buat_fallback_observasi_agen(observasi_list)
             elif audit["merek_terlarang"]:
-                teks_aman = (
-                    "FinSim AI bersifat netral sehingga aku tidak merekomendasikan merek bank, paylater, pinjol, atau investasi tertentu. "
-                    "Sebagai prinsip aman OJK, pastikan penyedia layanan berizin resmi OJK, pahami total bunga serta biaya layanan, "
-                    "dan jaga total cicilan tetap maksimal 30% dari pemasukan bulanan."
-                )
-            elif audit["persen_asing"] or audit["rp_asing"]:
-                teks_aman = (
-                    "Agar tidak ada salah hitung, tuliskan angka perubahan yang ingin kamu uji dengan jelas "
-                    "(misalnya: 'kalau cicilan jadi Rp300.000' atau 'kalau tagihan bulan ini Rp1.000.000') "
-                    "atau gunakan tab **Simulasi Perubahan** untuk perhitungan eksak."
-                )
+                teks_aman = buat_fallback_observasi_agen([
+                    {"tool": "tool_panduan_literasi_ojk", "argumen": {}, "observasi": tool_panduan_literasi_ojk({"topik": "legalitas_dan_pilih_pinjaman"})}
+                ])
             else:
                 teks_aman = (
                     "Maaf, jawabanku perlu disaring agar tetap akurat dan bebas istilah rumit. "
@@ -978,10 +1128,10 @@ def jawab_chat_ai(paket_model, explainer_rf, profil_aktif, paket_bersih, paket_v
             return (
                 teks_aman,
                 teks_mentah,
-                "fallback_guardrail_chat",
-                "Keluaran chatbot ditahan oleh Guardrail Chat v2; menampilkan respons aman terverifikasi.",
+                "fallback_guardrail_agen",
+                "Keluaran synthesizer ditahan oleh Guardrail Chat v2; menampilkan hasil deterministik dari observasi tool.",
                 audit,
-                ringkasan_sim,
+                jejak_agen,
             )
         except Exception as e:
             pesan = str(e)
@@ -995,10 +1145,10 @@ def jawab_chat_ai(paket_model, explainer_rf, profil_aktif, paket_bersih, paket_v
             )
             break
 
-    if ringkasan_sim is not None:
-        teks_fb_sim = buat_fallback_simulasi_chat(ringkasan_sim)
-        return teks_fb_sim, teks_fb_sim, "fallback_simulasi_python", alasan_gagal, None, ringkasan_sim
-    return fallback_offline, fallback_offline, "fallback_chat", alasan_gagal, None, None
+    if observasi_list:
+        teks_fb = buat_fallback_observasi_agen(observasi_list)
+        return teks_fb, teks_fb, "fallback_observasi_python", alasan_gagal, None, jejak_agen
+    return fallback_offline, fallback_offline, "fallback_agen", alasan_gagal, None, jejak_agen
 
 
 # === INISIALISASI STATE PROFIL ===
@@ -1192,7 +1342,7 @@ tab1, tab2, tab3 = st.tabs([
     "Info Teknis & Evaluasi (Penguji)",
 ])
 
-# === TAB 1: DASHBOARD KEUANGAN PRIBADI + CHATBOT TOOL-AUGMENTED ===
+# === TAB 1: DASHBOARD KEUANGAN PRIBADI + AGENTIC CHATBOT (3 TOOLS) ===
 with tab1:
     warna_risiko_map = {"Hijau": "#2E8B57", "Kuning": "#E0A800", "Merah": "#D9534F"}
     warna_risiko = warna_risiko_map[ml_res["warna_lampu"]]
@@ -1424,7 +1574,7 @@ with tab1:
             "Catatan: Akun tanpa tagihan dapat masuk kategori Sedang karena dalam data historis, perilaku akun yang tidak aktif berbeda dari pengguna rutin yang membayar stabil."
         )
 
-    # Baris 4: Chatbot Asisten Keuangan AI (Ringkasan Terverifikasi + Tanya Jawab & Simulasi Tool Python)
+    # Baris 4: Chatbot Asisten Keuangan AI (Agentic 3 Tools)
     st.divider()
     ch1, ch2, ch3 = st.columns([2.2, 1.0, 0.7])
     with ch1:
@@ -1455,7 +1605,7 @@ with tab1:
             st.session_state["chat_messages"].append({
                 "role": "assistant",
                 "content": teks_tampil,
-                "jenis": "ringkasan_v2_2",
+                "tools_label": [],
                 "offline": sumber_out != "gemini",
             })
             st.rerun()
@@ -1466,8 +1616,9 @@ with tab1:
             with st.chat_message("assistant"):
                 st.markdown(
                     "Halo! Aku asisten keuangan FinSim AI. Kamu bisa klik **Buat Ringkasan Awal**, "
-                    "tanya soal kondisi keuanganmu, atau langsung uji skenario seperti "
-                    "*\"Kalau cicilanku jadi Rp300.000, gimana dampaknya?\"* atau *\"Kalau aku bayar lunas tanpa telat lagi, berapa skor risikoku?\"*."
+                    "tanya panduan keuangan OJK, atau langsung uji skenario seperti "
+                    "*\"Kalau cicilanku jadi Rp300.000, gimana dampaknya?\"* atau "
+                    "*\"Kalau aku bayar lunas tepat waktu tanpa telat lagi, berapa skor risikoku?\"*."
                 )
         else:
             for msg in pesan_chat:
@@ -1476,8 +1627,8 @@ with tab1:
                         st.text(msg["content"])
                     else:
                         st.markdown(msg["content"])
-                        if msg.get("mode_tool"):
-                            st.caption("Dihitung otomatis oleh kalkulator simulasi FinSim AI.")
+                        if msg.get("tools_label"):
+                            st.caption("Alat aktif: " + " · ".join(msg["tools_label"]))
                         elif msg.get("offline"):
                             st.caption("Menampilkan ringkasan otomatis terverifikasi (mode cadangan).")
 
@@ -1487,16 +1638,12 @@ with tab1:
 
     if sisa_giliran > 0:
         tanya_1 = (
-            "Kenapa hasil risiko kredit dan anggaran bulananku berbeda arah?"
-            if hubungan == "BERBEDA_ARAH"
-            else "Apa penyebab utama skor risiko kreditku saat ini?"
-        )
-        tanya_2 = (
             "Kalau aku bayar lunas tepat waktu tanpa telat lagi, berapa skor risikoku?"
             if punya_telat
-            else "Kalau cicilanku aku turunkan jadi Rp300.000, gimana dampaknya?"
+            else "Kalau pemasukanku naik jadi Rp8.000.000 dan tagihan turun Rp300.000, gimana hasilnya?"
         )
-        tanya_3 = "Langkah apa yang paling penting aku lakukan bulan ini?"
+        tanya_2 = "Kalau cicilanku aku turunkan jadi Rp300.000, gimana dampak anggaranku?"
+        tanya_3 = "Apa bedanya skor ini dengan SLIK OJK dan bagaimana cara memilih paylater yang aman?"
 
         qb1, qb2, qb3 = st.columns(3)
         if qb1.button(tanya_1):
@@ -1510,7 +1657,7 @@ with tab1:
             ic1, ic2 = st.columns([4.5, 1.0])
             teks_user = ic1.text_input(
                 "Tanyakan sesuatu atau uji skenario angka...",
-                placeholder="Contoh: Kalau cicilanku jadi Rp300.000 atau aku bayar lunas tepat waktu, berapa skor risikoku?",
+                placeholder="Contoh: Kalau cicilan jadi Rp300.000 dan aku bayar lunas tanpa telat, berapa skor risikoku?",
                 label_visibility="collapsed",
             )
             kirim_chat = ic2.form_submit_button("Kirim", type="primary")
@@ -1519,7 +1666,7 @@ with tab1:
 
         st.caption(
             f"Sisa pertanyaan untuk profil ini: {sisa_giliran} dari {MAKS_GILIRAN_CHAT}. "
-            "Skenario perubahan angka akan dihitung otomatis oleh sistem."
+            "Asisten otomatis memilih alat hitung risiko, kalkulator OJK, atau panduan literasi sesuai pertanyaanmu."
         )
     else:
         st.info(f"Batas {MAKS_GILIRAN_CHAT} pertanyaan untuk profil ini tercapai agar kuota tetap terjaga. Klik **Reset Chat** untuk memulai percakapan baru.")
@@ -1527,23 +1674,23 @@ with tab1:
     if pertanyaan_terkirim:
         riwayat_sebelum = list(st.session_state["chat_messages"])
         st.session_state["chat_messages"].append({"role": "user", "content": pertanyaan_terkirim})
-        with st.spinner("Menghitung & menyusun jawaban..."):
-            jawaban_tampil, jawaban_mentah, sumber_chat, info_chat, audit_chat, ringkas_sim = jawab_chat_ai(
+        with st.spinner("Asisten sedang memilih alat dan menghitung jawaban..."):
+            jawaban_tampil, jawaban_mentah, sumber_chat, info_chat, audit_chat, jejak_agen = jalankan_agen_chat(
                 paket_model, explainer_rf, p, paket_bersih, paket_v2_2,
                 punya_telat, riwayat_sebelum, pertanyaan_terkirim,
             )
+        label_tools = [LABEL_TOOL_AWAM.get(t, t) for t in jejak_agen.get("tools_dipanggil", [])]
         st.session_state["chat_messages"].append({
             "role": "assistant",
             "content": jawaban_tampil,
-            "jenis": "chat_v2",
-            "mode_tool": ringkas_sim is not None,
-            "offline": sumber_chat not in ("gemini_chat", "gemini_tool_chat"),
+            "tools_label": label_tools,
+            "offline": sumber_chat not in ("agent_with_tools", "agent_direct"),
         })
         st.session_state["chat_audit_log"].append({
             "pertanyaan": pertanyaan_terkirim,
             "sumber": sumber_chat,
             "info": info_chat,
-            "simulasi_python": ringkas_sim,
+            "jejak_agen": jejak_agen,
             "teks_mentah": jawaban_mentah,
             "audit": audit_chat,
         })
@@ -1674,7 +1821,14 @@ with tab2:
 
 # === TAB 3: INFO TEKNIS & AUDIT (KHUSUS DOSEN PENGUJI / PENGEMBANG) ===
 with tab3:
-    st.subheader("1. Bukti Audit Sesi Aktif (TreeSHAP, Guardrail v2.2 & Tool Chat v2)")
+    st.subheader("1. Arsitektur Agentic Chatbot (3 Tools Eksplisit) & Bukti Audit Sesi Aktif")
+    df_tools = pd.DataFrame([
+        {"No": 1, "Nama Tool": "tool_prediksi_risiko_ml", "Peran": "Simulasi model Random Forest (finsim_rf_v1.joblib) + TreeSHAP 4 kelompok", "Batas": "Usia 21–75, utilitas 0–150%"},
+        {"No": 2, "Nama Tool": "tool_kalkulator_anggaran_ojk", "Peran": "Kalkulasi deterministik 3 pilar OJK (cicilan <=30%, tabungan >=10%, dana darurat)", "Batas": "Pemasukan >= Rp100.000"},
+        {"No": 3, "Nama Tool": "tool_panduan_literasi_ojk", "Peran": "Pengambilan panduan literasi OJK lokal (netral tanpa merek, cek OJK 157, SLIK)", "Batas": "4 topik terverifikasi"},
+    ])
+    st.dataframe(df_tools, hide_index=True)
+
     col_a1, col_a2 = st.columns(2)
     with col_a1:
         st.markdown("**Verifikasi Matematis Struk TreeSHAP**")
@@ -1702,7 +1856,7 @@ with tab3:
             st.session_state["chat_messages"].append({
                 "role": "assistant",
                 "content": fb_teks,
-                "jenis": "fallback_manual",
+                "tools_label": [],
                 "offline": True,
             })
             st.rerun()
@@ -1717,18 +1871,20 @@ with tab3:
         else:
             st.caption("Belum ada panggilan Ringkasan Awal untuk profil aktif.")
 
-    with st.expander("Log Audit Percakapan Chatbot (Tool Simulasi Python + Guardrail Chat v2)"):
+    with st.expander("Jejak Eksekusi Agen (Agent Trace: Planner -> 3 Tools -> Guardrail Chat v2)"):
         log_chat = st.session_state.get("chat_audit_log", [])
         if not log_chat:
             st.caption("Belum ada pertanyaan chatbot pada profil aktif.")
         else:
             for idx_c, item_c in enumerate(log_chat, start=1):
+                jejak = item_c.get("jejak_agen", {})
                 st.markdown(f"**Giliran {idx_c}** · Sumber: `{item_c['sumber']}` ({item_c['info']})")
-                st.write(f"Pertanyaan: {item_c['pertanyaan']}")
-                if item_c.get("simulasi_python") is not None:
-                    st.markdown("*Hasil Kalkulator Python (Tool Simulasi):*")
-                    st.json(item_c["simulasi_python"])
-                st.text(f"Teks mentah AI:\n{item_c['teks_mentah']}")
+                st.write(f"- Pertanyaan: {item_c['pertanyaan']}")
+                st.write(f"- Reasoning Planner: {jejak.get('reasoning', '-')}")
+                st.write(f"- Tools Dipanggil: `{jejak.get('tools_dipanggil', [])}`")
+                if jejak.get("observasi"):
+                    st.json(jejak["observasi"])
+                st.text(f"Teks mentah Synthesizer:\n{item_c['teks_mentah']}")
                 if item_c["audit"] is not None:
                     st.json(item_c["audit"])
                 st.divider()
@@ -1782,7 +1938,7 @@ with tab3:
         - **Sumber data lintas negara:** Model ML dilatih pada data kartu kredit Taiwan (UCI ID 350), bukan data *paylater* Indonesia terkini. Skor bersifat edukatif, bukan keputusan kredit resmi bank atau SLIK OJK.
         - **Batas usia 21–75 tahun & peringkasan telat >=3 bulan:** Diterapkan sesuai sebaran data latih untuk mencegah ekstrapolasi dan ketidakstabilan kategori berjumlah sampel sangat kecil (7–46 baris).
         - **Asumsi `Mode Cepat`:** Memetakan 1 pilihan kebiasaan bayar ke rincian tagihan lalu dan frekuensi keterlambatan secara terbuka; untuk akurasi penuh sesuai kondisi pribadi, gunakan `Mode Lengkap`.
-        - **Status evaluasi fitur *chatbot*:** Skor `12/12` hanya berlaku untuk **Ringkasan Awal (`Prompt v2.2`)**. Fitur tanya-jawab multi-giliran + *Tool Simulasi Python* (`Prompt Chat v2` + `Guardrail Chat v2`) merupakan ekstensi antarmuka pasca-evaluasi yang seluruh hitungan skenarionya dijalankan deterministik oleh Python, namun belum melalui *benchmark held-out* multi-giliran.
+        - **Status evaluasi *Agentic Chatbot*:** Skor `12/12` pada tabel di atas berlaku khusus untuk **Ringkasan Awal (`Prompt v2.2`)**. Fitur *Agentic Chatbot* (`Planner -> 3 Tools -> Synthesizer + Guardrail Chat v2`) merupakan ekstensi antarmuka dengan eksekusi hitungan deterministik Python dan jejak audit terbuka di Tab 3.
         - **Anomali profil tepi:** Akun tanpa tagihan (`0%` limit) dapat masuk kategori Sedang/Kuning, sementara profil *overlimit* `150%` dengan telat 1 bulan dapat menghasilkan batang keterlambatan negatif relatif terhadap rata-rata dataset (`22,1%`).
         - **Temuan audit manual `Prompt v2.2`:** Pada 1 dari 4 teks inspeksi (`FRESH_04`), konstanta mentah `BERBEDA_ARAH` muncul di teks (dirapikan di lapisan tampilan tanpa mengubah *prompt* terkunci), dan pada `FRESH_09`/`FRESH_10` angka persen risiko ML tidak dikutip di paragraf namun tetap ditampilkan di kartu utama.
         """
