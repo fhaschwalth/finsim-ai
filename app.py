@@ -20,8 +20,27 @@ except ImportError:
     GENAI_TERSEDIA = False
 
 st.set_page_config(
-    page_title="FinSim AI — Cek Risiko Tagihan & Kesehatan Keuangan",
+    page_title="FinSim AI — Dashboard Kesehatan Keuangan & Risiko Kredit",
     layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+# CSS ringan yang aman untuk mode gelap maupun mode terang Streamlit
+st.markdown(
+    "<style>"
+    ".fs-card{background:rgba(128,128,128,0.08);border:1px solid rgba(128,128,128,0.22);border-radius:14px;padding:18px 20px;margin-bottom:12px;}"
+    ".fs-kicker{font-size:0.82rem;opacity:0.75;margin-bottom:4px;font-weight:500;}"
+    ".fs-big{font-size:2.1rem;font-weight:700;line-height:1.15;margin:2px 0 8px 0;}"
+    ".fs-med{font-size:1.45rem;font-weight:700;line-height:1.2;margin:2px 0 6px 0;}"
+    ".fs-sub{font-size:0.84rem;opacity:0.82;margin-top:6px;line-height:1.4;}"
+    ".fs-badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:0.78rem;font-weight:600;vertical-align:middle;margin-left:8px;}"
+    ".fs-track{position:relative;height:12px;border-radius:999px;background:rgba(128,128,128,0.22);overflow:hidden;margin-top:10px;}"
+    ".fs-fill{height:100%;border-radius:999px;}"
+    ".fs-zone-wrap{position:relative;height:14px;border-radius:999px;background:linear-gradient(to right,#2E8B57 0% 15%,#E0A800 15% 35%,#D9534F 35% 100%);margin:12px 0 6px 0;}"
+    ".fs-pin{position:absolute;top:-4px;width:5px;height:22px;border-radius:3px;background:#FFFFFF;border:1.5px solid #111111;transform:translateX(-50%);}"
+    ".fs-zone-labels{display:flex;justify-content:space-between;font-size:0.74rem;opacity:0.75;}"
+    "</style>",
+    unsafe_allow_html=True,
 )
 
 MODEL_GENAI = "gemini-3.5-flash-lite"
@@ -42,14 +61,31 @@ OPSI_TELAT_TERPARAH = {
     3: "3 bulan atau lebih",
 }
 
+# Pemetaan transparan untuk Mode Cepat (tidak mengubah skema 7 fitur model)
+POLA_BAYAR_CEPAT = {
+    "Tidak pakai kartu / tidak ada tagihan": {
+        "rasio_bayar_asumsi": 1.0, "status": -2, "jml_telat": 0, "max_telat": 0,
+        "ket": "Tagihan lalu Rp0, status tidak ada tagihan, telat 0x.",
+    },
+    "Selalu bayar lunas tepat waktu": {
+        "rasio_bayar_asumsi": 1.0, "status": -1, "jml_telat": 0, "max_telat": 0,
+        "ket": "Tagihan lalu diasumsikan sama dengan bulan ini dan dibayar 100%, telat 0x.",
+    },
+    "Bayar sebagian / minimum (tidak pernah telat)": {
+        "rasio_bayar_asumsi": 0.20, "status": 0, "jml_telat": 0, "max_telat": 0,
+        "ket": "Tagihan lalu diasumsikan sama dengan bulan ini dan dibayar 20% (minimum), telat 0x.",
+    },
+    "Pernah telat 1 bulan": {
+        "rasio_bayar_asumsi": 0.15, "status": 1, "jml_telat": 1, "max_telat": 1,
+        "ket": "Tagihan lalu dibayar 15%, telat terakhir 1 bulan (1x dalam 6 bulan).",
+    },
+    "Sering telat (2 bulan atau lebih)": {
+        "rasio_bayar_asumsi": 0.10, "status": 2, "jml_telat": 2, "max_telat": 2,
+        "ket": "Tagihan lalu dibayar 10%, telat terakhir 2 bulan (2x dalam 6 bulan).",
+    },
+}
+
 PRESET_PROFIL = {
-    "Profil Standar (Pemakaian Limit Tinggi)": dict(
-        usia=24, total_limit=3_000_000, tagihan_bulan_ini=2_400_000,
-        tagihan_bulan_lalu=2_000_000, dibayar_bulan_lalu=400_000,
-        status_bayar_terakhir=0, jumlah_telat_6bln=0, telat_terparah_6bln=0,
-        pendapatan=4_500_000, pengeluaran_rutin=2_800_000,
-        cicilan_bulanan=900_000, dana_darurat=3_000_000, punya_tanggungan=False,
-    ),
     "Konflik: Anggaran Sehat, tapi Risiko Kredit Tinggi": dict(
         usia=23, total_limit=3_000_000, tagihan_bulan_ini=2_700_000,
         tagihan_bulan_lalu=2_500_000, dibayar_bulan_lalu=300_000,
@@ -64,6 +100,13 @@ PRESET_PROFIL = {
         pendapatan=4_000_000, pengeluaran_rutin=2_500_000,
         cicilan_bulanan=1_400_000, dana_darurat=0, punya_tanggungan=False,
     ),
+    "Profil Standar (Pemakaian Limit Tinggi)": dict(
+        usia=24, total_limit=3_000_000, tagihan_bulan_ini=2_400_000,
+        tagihan_bulan_lalu=2_000_000, dibayar_bulan_lalu=400_000,
+        status_bayar_terakhir=0, jumlah_telat_6bln=0, telat_terparah_6bln=0,
+        pendapatan=4_500_000, pengeluaran_rutin=2_800_000,
+        cicilan_bulanan=900_000, dana_darurat=3_000_000, punya_tanggungan=False,
+    ),
     "Akun Tanpa Tagihan (Pemakaian Limit 0%)": dict(
         usia=29, total_limit=4_000_000, tagihan_bulan_ini=0,
         tagihan_bulan_lalu=0, dibayar_bulan_lalu=0,
@@ -72,12 +115,40 @@ PRESET_PROFIL = {
         cicilan_bulanan=400_000, dana_darurat=30_000_000, punya_tanggungan=True,
     ),
 }
-NAMA_PRESET_AWAL = "Profil Standar (Pemakaian Limit Tinggi)"
+NAMA_PRESET_AWAL = "Konflik: Anggaran Sehat, tapi Risiko Kredit Tinggi"
 
 
 def fmt_rp(x):
     nilai = int(round(x))
     return f"-Rp{abs(nilai):,}".replace(",", ".") if nilai < 0 else f"Rp{nilai:,}".replace(",", ".")
+
+
+def tebak_pola_cepat(profil):
+    st_bayar = profil["status_bayar_terakhir"]
+    if st_bayar == -2 or (profil["tagihan_bulan_ini"] == 0 and profil["tagihan_bulan_lalu"] == 0):
+        return "Tidak pakai kartu / tidak ada tagihan"
+    if st_bayar >= 2 or profil["telat_terparah_6bln"] >= 2:
+        return "Sering telat (2 bulan atau lebih)"
+    if st_bayar == 1 or profil["telat_terparah_6bln"] == 1:
+        return "Pernah telat 1 bulan"
+    if st_bayar == -1 or (profil["tagihan_bulan_lalu"] > 0 and profil["dibayar_bulan_lalu"] >= profil["tagihan_bulan_lalu"]):
+        return "Selalu bayar lunas tepat waktu"
+    return "Bayar sebagian / minimum (tidak pernah telat)"
+
+
+def render_progress_card(judul, nilai_utama, status_teks, warna_hex, persen_bar, sub_teks):
+    lebar = max(0.0, min(100.0, float(persen_bar)))
+    html_card = (
+        f"<div class='fs-card'>"
+        f"<div class='fs-kicker'>{judul}</div>"
+        f"<div class='fs-med'>{nilai_utama}"
+        f"<span class='fs-badge' style='background:{warna_hex}22;color:{warna_hex};border:1px solid {warna_hex}55;'>{status_teks}</span>"
+        f"</div>"
+        f"<div class='fs-track'><div class='fs-fill' style='width:{lebar:.1f}%;background:{warna_hex};'></div></div>"
+        f"<div class='fs-sub'>{sub_teks}</div>"
+        f"</div>"
+    )
+    st.markdown(html_card, unsafe_allow_html=True)
 
 
 def ambil_api_key():
@@ -487,7 +558,6 @@ def cek_guardrail_v2_2(teks_ai, paket_bersih, punya_riwayat_telat):
 
 
 def rapikan_tampilan_enum(teks):
-    # Perapian lapisan tampilan (tidak mengubah teks mentah yang diaudit di Tab 3)
     teks = re.sub(r"\bBERBEDA_ARAH\b", "berbeda arah", teks)
     teks = re.sub(r"\bSEJALAN\b", "sejalan", teks)
     return teks
@@ -551,186 +621,418 @@ def hasilkan_penjelasan_ai(paket_bersih, paket_v2_2, punya_riwayat_telat):
     return fallback_teks, fallback_teks, "fallback", alasan_gagal, None, None
 
 
-def terapkan_preset_terpilih():
-    nama = st.session_state["pilih_preset"]
-    for k, v in PRESET_PROFIL[nama].items():
-        st.session_state[f"in_{k}"] = v
-        st.session_state[f"wi_{k}"] = v
+# === INISIALISASI STATE PROFIL ===
+if "profil" not in st.session_state:
+    st.session_state["profil"] = copy.deepcopy(PRESET_PROFIL[NAMA_PRESET_AWAL])
+if "wi_profil" not in st.session_state:
+    st.session_state["wi_profil"] = copy.deepcopy(PRESET_PROFIL[NAMA_PRESET_AWAL])
+st.session_state.setdefault("nama_preset", NAMA_PRESET_AWAL)
+st.session_state.setdefault("catatan_mode_cepat", "")
+
+
+def ganti_preset():
+    nama = st.session_state["nama_preset"]
+    st.session_state["profil"] = copy.deepcopy(PRESET_PROFIL[nama])
+    st.session_state["wi_profil"] = copy.deepcopy(PRESET_PROFIL[nama])
+    st.session_state["catatan_mode_cepat"] = ""
     st.session_state.pop("ai_cache", None)
 
-
-st.session_state.setdefault("pilih_preset", NAMA_PRESET_AWAL)
-for k_init, v_init in PRESET_PROFIL[NAMA_PRESET_AWAL].items():
-    st.session_state.setdefault(f"in_{k_init}", v_init)
-    st.session_state.setdefault(f"wi_{k_init}", v_init)
 
 paket_model, explainer_rf = muat_model()
 if paket_model is None:
     st.error("File `finsim_rf_v1.joblib` tidak ditemukan di folder yang sama dengan `app.py`.")
     st.stop()
 
-# === SIDEBAR INPUT (RAMAH PENGGUNA AWAM) ===
-with st.sidebar:
-    st.header("Data Keuanganmu")
+# === HEADER DASHBOARD & PEMILIH PROFIL CEPAT ===
+col_h1, col_h2 = st.columns([1.6, 1.4])
+with col_h1:
+    st.title("FinSim AI")
+    st.caption(
+        "Dashboard pribadi untuk memantau kesehatan anggaran bulanan (panduan OJK) dan "
+        "risiko kebiasaan tagihan/paylater. Bersifat edukasi, bukan penilaian kredit resmi bank atau SLIK OJK."
+    )
+with col_h2:
     st.selectbox(
-        "Pilih contoh profil cepat",
+        "Coba contoh profil siap pakai",
         options=list(PRESET_PROFIL.keys()),
-        key="pilih_preset",
-        on_change=terapkan_preset_terpilih,
-    )
-    if st.button("Reset ke Contoh Terpilih"):
-        terapkan_preset_terpilih()
-        st.rerun()
-
-    st.divider()
-    st.subheader("1. Kartu Kredit / PayLater")
-    usia = st.number_input(
-        "Usia (tahun)",
-        min_value=21, max_value=75, step=1,
-        help="Simulator tersedia untuk rentang usia 21–75 tahun.",
-        key="in_usia",
-    )
-    total_limit = st.number_input("Total Limit Kredit / PayLater (Rp)", min_value=0, step=500_000, key="in_total_limit")
-    tagihan_ini = st.number_input("Tagihan Bulan Ini (Rp)", min_value=0, step=100_000, key="in_tagihan_bulan_ini")
-    tagihan_lalu = st.number_input("Tagihan Bulan Lalu (Rp)", min_value=0, step=100_000, key="in_tagihan_bulan_lalu")
-    dibayar_lalu = st.number_input("Yang Dibayar untuk Tagihan Lalu (Rp)", min_value=0, step=100_000, key="in_dibayar_bulan_lalu")
-    status_terakhir = st.selectbox(
-        "Status Pembayaran Terakhir",
-        options=list(OPSI_STATUS_BAYAR.keys()),
-        format_func=lambda k: OPSI_STATUS_BAYAR[k],
-        key="in_status_bayar_terakhir",
-    )
-    jml_telat = st.slider("Berapa Kali Telat (6 Bulan Terakhir)", 0, 6, key="in_jumlah_telat_6bln")
-    max_telat = st.select_slider(
-        "Keterlambatan Terparah (6 Bulan Terakhir)",
-        options=[0, 1, 2, 3],
-        format_func=lambda k: OPSI_TELAT_TERPARAH[k],
-        key="in_telat_terparah_6bln",
+        key="nama_preset",
+        on_change=ganti_preset,
     )
 
-    st.divider()
-    st.subheader("2. Pemasukan & Pengeluaran Bulanan")
-    pendapatan = st.number_input("Pemasukan Bulanan (Rp)", min_value=100_000, step=250_000, key="in_pendapatan")
-    pengeluaran_rutin = st.number_input("Pengeluaran Rutin di Luar Cicilan (Rp)", min_value=0, step=250_000, key="in_pengeluaran_rutin")
-    cicilan_bulanan = st.number_input("Total Cicilan per Bulan (Rp)", min_value=0, step=100_000, key="in_cicilan_bulanan")
-    dana_darurat = st.number_input("Dana Darurat Tersimpan (Rp)", min_value=0, step=500_000, key="in_dana_darurat")
-    punya_tanggungan = st.checkbox("Memiliki tanggungan keluarga (target 6–12 bln)", key="in_punya_tanggungan")
-
-ml_res, punya_telat, disesuaikan, prob_exact, base_exact, kelompok_exact = hitung_lapisan_ml(
-    paket_model, explainer_rf, usia, total_limit, tagihan_ini,
-    tagihan_lalu, dibayar_lalu, status_terakhir, jml_telat, max_telat,
+# === PANEL INPUT DATA YANG RINGKAS (MODE CEPAT VS MODE LENGKAP) ===
+p_aktif = st.session_state["profil"]
+ringkas_aktif = (
+    f"Usia {p_aktif['usia']} th · Pemasukan {fmt_rp(p_aktif['pendapatan'])} · "
+    f"Cicilan {fmt_rp(p_aktif['cicilan_bulanan'])} · "
+    f"Tagihan Kredit {fmt_rp(p_aktif['tagihan_bulan_ini'])} / Limit {fmt_rp(p_aktif['total_limit'])}"
 )
-ojk_res = hitung_lapisan_ojk(pendapatan, pengeluaran_rutin, cicilan_bulanan, dana_darurat, punya_tanggungan)
+
+with st.expander(f"✏️ Ubah Data Keuanganmu  |  Aktif: {ringkas_aktif}", expanded=False):
+    mode_input = st.radio(
+        "Pilih cara mengisi data:",
+        ["Mode Cepat (6 angka + 1 pilihan kebiasaan)", "Mode Lengkap (13 rincian manual)"],
+        horizontal=True,
+    )
+
+    if mode_input.startswith("Mode Cepat"):
+        st.caption(
+            "Lebih ringkas untuk penggunaan harian. Kebiasaan pembayaran 6 bulan terakhir akan dipetakan "
+            "secara terbuka ke rincian yang dibutuhkan model."
+        )
+        with st.form("form_mode_cepat"):
+            fc1, fc2 = st.columns(2)
+            with fc1:
+                st.markdown("**1. Arus Kas Bulanan**")
+                c_pendapatan = st.number_input("Pemasukan per Bulan (Rp)", min_value=100_000, step=250_000, value=int(p_aktif["pendapatan"]))
+                c_rutin = st.number_input("Pengeluaran Rutin di Luar Cicilan (Rp)", min_value=0, step=250_000, value=int(p_aktif["pengeluaran_rutin"]))
+                c_cicilan = st.number_input("Total Cicilan per Bulan (Rp)", min_value=0, step=100_000, value=int(p_aktif["cicilan_bulanan"]))
+                c_dd = st.number_input("Dana Darurat Tersimpan (Rp)", min_value=0, step=500_000, value=int(p_aktif["dana_darurat"]))
+                c_tanggungan = st.checkbox("Memiliki tanggungan keluarga (target dana darurat 6–12 bln)", value=bool(p_aktif["punya_tanggungan"]))
+            with fc2:
+                st.markdown("**2. Tagihan Kartu Kredit / PayLater**")
+                c_usia = st.slider("Usia (tahun)", 21, 75, int(p_aktif["usia"]))
+                c_limit = st.number_input("Total Limit Kredit / PayLater (Rp)", min_value=0, step=500_000, value=int(p_aktif["total_limit"]))
+                c_tagihan = st.number_input("Tagihan Berjalan Bulan Ini (Rp)", min_value=0, step=100_000, value=int(p_aktif["tagihan_bulan_ini"]))
+                daftar_pola = list(POLA_BAYAR_CEPAT.keys())
+                idx_pola = daftar_pola.index(tebak_pola_cepat(p_aktif))
+                c_pola = st.selectbox("Kebiasaan Bayar Tagihan (6 Bulan Terakhir)", options=daftar_pola, index=idx_pola)
+
+            if st.form_submit_button("Terapkan ke Dashboard", type="primary"):
+                aturan = POLA_BAYAR_CEPAT[c_pola]
+                if aturan["status"] == -2:
+                    t_lalu, b_lalu = 0, 0
+                else:
+                    t_lalu = int(c_tagihan)
+                    b_lalu = int(round(t_lalu * aturan["rasio_bayar_asumsi"]))
+                baru = dict(
+                    usia=int(c_usia),
+                    total_limit=int(c_limit),
+                    tagihan_bulan_ini=int(c_tagihan),
+                    tagihan_bulan_lalu=t_lalu,
+                    dibayar_bulan_lalu=b_lalu,
+                    status_bayar_terakhir=int(aturan["status"]),
+                    jumlah_telat_6bln=int(aturan["jml_telat"]),
+                    telat_terparah_6bln=int(aturan["max_telat"]),
+                    pendapatan=int(c_pendapatan),
+                    pengeluaran_rutin=int(c_rutin),
+                    cicilan_bulanan=int(c_cicilan),
+                    dana_darurat=int(c_dd),
+                    punya_tanggungan=bool(c_tanggungan),
+                )
+                st.session_state["profil"] = baru
+                st.session_state["wi_profil"] = copy.deepcopy(baru)
+                st.session_state["catatan_mode_cepat"] = f"Asumsi Mode Cepat aktif: {aturan['ket']}"
+                st.session_state.pop("ai_cache", None)
+                st.rerun()
+    else:
+        with st.form("form_mode_lengkap"):
+            fl1, fl2 = st.columns(2)
+            with fl1:
+                st.markdown("**1. Rincian Kartu Kredit / PayLater**")
+                l_usia = st.number_input("Usia (tahun, 21–75)", min_value=21, max_value=75, step=1, value=int(p_aktif["usia"]))
+                l_limit = st.number_input("Total Limit Kredit / PayLater (Rp)", min_value=0, step=500_000, value=int(p_aktif["total_limit"]))
+                l_tini = st.number_input("Tagihan Bulan Ini (Rp)", min_value=0, step=100_000, value=int(p_aktif["tagihan_bulan_ini"]))
+                l_tlalu = st.number_input("Tagihan Bulan Lalu (Rp)", min_value=0, step=100_000, value=int(p_aktif["tagihan_bulan_lalu"]))
+                l_blalu = st.number_input("Yang Dibayar untuk Tagihan Lalu (Rp)", min_value=0, step=100_000, value=int(p_aktif["dibayar_bulan_lalu"]))
+                opsi_st = list(OPSI_STATUS_BAYAR.keys())
+                l_status = st.selectbox(
+                    "Status Pembayaran Terakhir",
+                    options=opsi_st,
+                    index=opsi_st.index(int(p_aktif["status_bayar_terakhir"])),
+                    format_func=lambda k: OPSI_STATUS_BAYAR[k],
+                )
+                l_jml_telat = st.slider("Berapa Kali Telat (6 Bulan Terakhir)", 0, 6, int(p_aktif["jumlah_telat_6bln"]))
+                l_max_telat = st.select_slider(
+                    "Keterlambatan Terparah (6 Bulan Terakhir)",
+                    options=[0, 1, 2, 3],
+                    value=int(p_aktif["telat_terparah_6bln"]),
+                    format_func=lambda k: OPSI_TELAT_TERPARAH[k],
+                )
+            with fl2:
+                st.markdown("**2. Rincian Anggaran Bulanan**")
+                l_pendapatan = st.number_input("Pemasukan Bulanan (Rp)", min_value=100_000, step=250_000, value=int(p_aktif["pendapatan"]))
+                l_rutin = st.number_input("Pengeluaran Rutin di Luar Cicilan (Rp)", min_value=0, step=250_000, value=int(p_aktif["pengeluaran_rutin"]))
+                l_cicilan = st.number_input("Total Cicilan per Bulan (Rp)", min_value=0, step=100_000, value=int(p_aktif["cicilan_bulanan"]))
+                l_dd = st.number_input("Dana Darurat Tersimpan (Rp)", min_value=0, step=500_000, value=int(p_aktif["dana_darurat"]))
+                l_tanggungan = st.checkbox("Memiliki tanggungan keluarga (target 6–12 bln)", value=bool(p_aktif["punya_tanggungan"]))
+
+            if st.form_submit_button("Terapkan ke Dashboard", type="primary"):
+                baru = dict(
+                    usia=int(l_usia),
+                    total_limit=int(l_limit),
+                    tagihan_bulan_ini=int(l_tini),
+                    tagihan_bulan_lalu=int(l_tlalu),
+                    dibayar_bulan_lalu=int(l_blalu),
+                    status_bayar_terakhir=int(l_status),
+                    jumlah_telat_6bln=int(l_jml_telat),
+                    telat_terparah_6bln=int(l_max_telat),
+                    pendapatan=int(l_pendapatan),
+                    pengeluaran_rutin=int(l_rutin),
+                    cicilan_bulanan=int(l_cicilan),
+                    dana_darurat=int(l_dd),
+                    punya_tanggungan=bool(l_tanggungan),
+                )
+                st.session_state["profil"] = baru
+                st.session_state["wi_profil"] = copy.deepcopy(baru)
+                st.session_state["catatan_mode_cepat"] = ""
+                st.session_state.pop("ai_cache", None)
+                st.rerun()
+
+# === HITUNG MODEL ML & ATURAN OJK ===
+p = st.session_state["profil"]
+ml_res, punya_telat, disesuaikan, prob_exact, base_exact, kelompok_exact = hitung_lapisan_ml(
+    paket_model, explainer_rf,
+    p["usia"], p["total_limit"], p["tagihan_bulan_ini"],
+    p["tagihan_bulan_lalu"], p["dibayar_bulan_lalu"],
+    p["status_bayar_terakhir"], p["jumlah_telat_6bln"], p["telat_terparah_6bln"],
+)
+ojk_res = hitung_lapisan_ojk(
+    p["pendapatan"], p["pengeluaran_rutin"], p["cicilan_bulanan"],
+    p["dana_darurat"], p["punya_tanggungan"],
+)
 paket_bersih = {"lapisan_ml": ml_res, "lapisan_ojk": ojk_res}
 paket_v2_2 = perkaya_paket_v2_2(paket_bersih, punya_telat)
 hubungan = paket_v2_2["konteks_penulisan"]["hubungan_ml_ojk"]
 kunci_paket = hashlib.md5(json.dumps(paket_v2_2, sort_keys=True).encode("utf-8")).hexdigest()
 
-# === HEADER ===
-st.title("FinSim AI")
-st.caption(
-    "Cek risiko kebiasaan tagihan/paylater dan kesehatan anggaran bulananmu berdasarkan panduan OJK. "
-    "Hasil bersifat simulasi edukasi, bukan penilaian kredit resmi bank atau SLIK OJK."
-)
-
+if st.session_state.get("catatan_mode_cepat"):
+    st.caption(st.session_state["catatan_mode_cepat"])
 if disesuaikan:
-    st.info("Riwayat keterlambatan 6 bulan terakhir diselaraskan otomatis agar cocok dengan status pembayaran bulan terakhir.")
-if total_limit == 0 and tagihan_ini > 0:
+    st.info("Riwayat keterlambatan 6 bulan terakhir diselaraskan otomatis agar konsisten dengan status pembayaran terakhir.")
+if p["total_limit"] == 0 and p["tagihan_bulan_ini"] > 0:
     st.warning("Total limit tertulis Rp0 sementara ada tagihan berjalan; pemakaian limit otomatis dihitung 0,0%.")
 
 tab1, tab2, tab3 = st.tabs([
-    "1. Hasil Cek Keuangan",
-    "2. Simulasi Perubahan",
-    "3. Info Teknis & Evaluasi (Untuk Penguji)",
+    "Dashboard Keuangan",
+    "Simulasi Perubahan",
+    "Info Teknis & Evaluasi (Penguji)",
 ])
 
-# === TAB 1: KHUSUS PENGGUNA AWAM (BEBAS JARGON TEKNIS) ===
+# === TAB 1: DASHBOARD KEUANGAN PRIBADI (RAMAH PENGGUNA AWAM) ===
 with tab1:
-    st.subheader("Risiko Tagihan & PayLater")
-    ikon_lampu = {"Hijau": "🟢", "Kuning": "🟡", "Merah": "🔴"}[ml_res["warna_lampu"]]
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Skor Risiko Gagal Bayar", f"{ml_res['risiko_persen']:.1f}%", f"{ikon_lampu} Risiko {ml_res['kategori_risiko']}", delta_color="off")
-    m2.metric(
-        "Limit yang Terpakai",
-        f"{ml_res['utilitas_limit_persen']:.1f}%",
-        "Melebihi batas limit" if (total_limit > 0 and tagihan_ini > total_limit) else "Dari total limit",
-        delta_color="off",
-    )
-    m3.metric(
-        "Tagihan Lalu yang Terbayar",
-        f"{ml_res['rasio_bayar_lalu_persen']:.1f}%",
-        "Tidak ada tagihan lalu" if tagihan_lalu == 0 else f"Dari {fmt_rp(tagihan_lalu)}",
-        delta_color="off",
-    )
+    warna_risiko_map = {"Hijau": "#2E8B57", "Kuning": "#E0A800", "Merah": "#D9534F"}
+    warna_risiko = warna_risiko_map[ml_res["warna_lampu"]]
+    warna_ojk = "#2E8B57" if ojk_res["status_anggaran_keseluruhan"] == "Sehat" else "#D9534F"
 
-    st.subheader("Kesehatan Anggaran Bulanan (Panduan OJK)")
-    o1, o2, o3 = st.columns(3)
-    o1.metric("Beban Cicilan (Maks. 30%)", f"{ojk_res['beban_cicilan_ojk_persen']:.1f}%", f"{fmt_rp(ojk_res['cicilan_bulanan_rp'])} · {ojk_res['status_cicilan_ojk']}", delta_color="off")
-    o2.metric("Sisa Uang & Tabungan (Min. 10%)", f"{ojk_res['rasio_tabungan_persen']:.1f}%", f"{fmt_rp(ojk_res['sisa_uang_rp'])} · {ojk_res['status_tabungan_ojk']}", delta_color="off")
-    o3.metric(
-        f"Dana Darurat (Target {ojk_res['target_dana_darurat_bulan']})",
-        f"{ojk_res['dana_darurat_setara_bulan']:.1f} bln",
-        f"{fmt_rp(ojk_res['dana_darurat_rp'])} / min. {fmt_rp(ojk_res['target_dana_darurat_min_rp'])}",
-        delta_color="off",
-    )
-
-    if hubungan == "BERBEDA_ARAH":
-        st.warning(
-            f"**Hasil Keduanya Berbeda Arah:** Risiko kebiasaan kreditmu berstatus **{ml_res['kategori_risiko']} ({ml_res['risiko_persen']:.1f}%)**, "
-            f"sementara anggaran bulananmu berstatus **{ojk_res['status_anggaran_keseluruhan']}**. "
-            "Ini wajar karena penilaian pertama melihat jejak pembayaran tagihan, sedangkan penilaian kedua melihat kekuatan arus kas bulan ini."
+    # Baris 1: Dua Kartu Utama (Hero Summary)
+    hero1, hero2 = st.columns(2)
+    with hero1:
+        pin_pos = max(1.0, min(99.0, float(ml_res["risiko_persen"])))
+        hero_ml_html = (
+            f"<div class='fs-card'>"
+            f"<div class='fs-kicker'>Skor Risiko Tagihan & PayLater</div>"
+            f"<div class='fs-big'>{ml_res['risiko_persen']:.1f}%"
+            f"<span class='fs-badge' style='background:{warna_risiko}22;color:{warna_risiko};border:1px solid {warna_risiko}55;'>Risiko {ml_res['kategori_risiko']}</span>"
+            f"</div>"
+            f"<div class='fs-zone-wrap'><div class='fs-pin' style='left:{pin_pos:.1f}%;'></div></div>"
+            f"<div class='fs-zone-labels'><span>0% · Rendah (&lt;15%)</span><span>Sedang (15–35%)</span><span>Tinggi (&ge;35%) · 100%</span></div>"
+            f"<div class='fs-sub'>Pendorong utama: <b>{paket_v2_2['lapisan_ml']['faktor_treeshap'][0]['faktor']}</b> "
+            f"({paket_v2_2['lapisan_ml']['faktor_treeshap'][0]['arah']} {abs(paket_v2_2['lapisan_ml']['faktor_treeshap'][0]['dampak_poin_persen']):.1f} poin%).</div>"
+            f"</div>"
         )
-    else:
-        st.info(
-            f"**Hasil Keduanya Sejalan:** Risiko kebiasaan kreditmu **{ml_res['kategori_risiko']} ({ml_res['risiko_persen']:.1f}%)** "
-            f"dan kesehatan anggaran bulananmu berstatus **{ojk_res['status_anggaran_keseluruhan']}**."
+        st.markdown(hero_ml_html, unsafe_allow_html=True)
+
+    with hero2:
+        total_keluar = ojk_res["pengeluaran_rutin_rp"] + ojk_res["cicilan_bulanan_rp"]
+        label_sisa = "Sisa Uang per Bulan" if ojk_res["sisa_uang_rp"] >= 0 else "Defisit Bulanan"
+        hub_teks = (
+            "Berbeda arah dengan skor risiko kredit (arus kas bulanan vs. riwayat bayar tagihan)."
+            if hubungan == "BERBEDA_ARAH"
+            else "Sejalan dengan kondisi skor risiko kreditmu saat ini."
+        )
+        hero_ojk_html = (
+            f"<div class='fs-card'>"
+            f"<div class='fs-kicker'>{label_sisa} · Kesehatan Anggaran (Panduan OJK)</div>"
+            f"<div class='fs-big'>{fmt_rp(ojk_res['sisa_uang_rp'])}"
+            f"<span class='fs-badge' style='background:{warna_ojk}22;color:{warna_ojk};border:1px solid {warna_ojk}55;'>{ojk_res['status_anggaran_keseluruhan']}</span>"
+            f"</div>"
+            f"<div class='fs-sub'>Pemasukan <b>{fmt_rp(ojk_res['pendapatan_rp'])}</b> · "
+            f"Total keluar <b>{fmt_rp(total_keluar)}</b> (Rutin {fmt_rp(ojk_res['pengeluaran_rutin_rp'])} + Cicilan {fmt_rp(ojk_res['cicilan_bulanan_rp'])}).</div>"
+            f"<div class='fs-sub'>{hub_teks}</div>"
+            f"</div>"
+        )
+        st.markdown(hero_ojk_html, unsafe_allow_html=True)
+
+    # Baris 2: 4 Kartu Progres (3 Pilar OJK + Pemakaian Limit)
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        w_cicil = "#2E8B57" if ojk_res["beban_cicilan_ojk_persen"] <= 30.0 else "#D9534F"
+        st_cicil = "Aman" if ojk_res["beban_cicilan_ojk_persen"] <= 30.0 else "Tinggi"
+        render_progress_card(
+            "Beban Cicilan (Maks. 30%)",
+            f"{ojk_res['beban_cicilan_ojk_persen']:.1f}%",
+            st_cicil, w_cicil,
+            (ojk_res["beban_cicilan_ojk_persen"] / 50.0) * 100.0,
+            f"{fmt_rp(ojk_res['cicilan_bulanan_rp'])} dari pemasukan · Batas aman 30%",
+        )
+    with k2:
+        rt = ojk_res["rasio_tabungan_persen"]
+        w_tab = "#2E8B57" if rt >= 10.0 else ("#E0A800" if rt >= 0.0 else "#D9534F")
+        st_tab = "Aman" if rt >= 10.0 else ("Tipis" if rt >= 0.0 else "Defisit")
+        render_progress_card(
+            "Porsi Tabungan (Min. 10%)",
+            f"{rt:.1f}%",
+            st_tab, w_tab,
+            max(0.0, (rt / 30.0) * 100.0),
+            f"{fmt_rp(ojk_res['sisa_uang_rp'])} / bulan · Anjuran min. 10%",
+        )
+    with k3:
+        min_bln = 6 if p["punya_tanggungan"] else 3
+        persen_dd = (ojk_res["dana_darurat_setara_bulan"] / min_bln) * 100.0 if min_bln > 0 else 0.0
+        w_dd = "#2E8B57" if ojk_res["status_dana_darurat_ojk"] == "Ideal" else ("#E0A800" if persen_dd >= 50 else "#D9534F")
+        st_dd = "Ideal" if ojk_res["status_dana_darurat_ojk"] == "Ideal" else "Belum Cukup"
+        render_progress_card(
+            f"Dana Darurat ({ojk_res['target_dana_darurat_bulan']})",
+            f"{ojk_res['dana_darurat_setara_bulan']:.1f} bln",
+            st_dd, w_dd,
+            persen_dd,
+            f"{fmt_rp(ojk_res['dana_darurat_rp'])} / target min. {fmt_rp(ojk_res['target_dana_darurat_min_rp'])}",
+        )
+    with k4:
+        ut = ml_res["utilitas_limit_persen"]
+        w_ut = "#2E8B57" if ut <= 30.0 else ("#E0A800" if ut <= 70.0 else "#D9534F")
+        st_ut = "Rendah" if ut <= 30.0 else ("Sedang" if ut <= 70.0 else "Tinggi")
+        render_progress_card(
+            "Pemakaian Limit Kredit",
+            f"{ut:.1f}%",
+            st_ut, w_ut,
+            ut,
+            f"{fmt_rp(p['tagihan_bulan_ini'])} dari limit {fmt_rp(p['total_limit'])}",
         )
 
-    st.subheader("Apa yang Membuat Risikomu Naik atau Turun?")
-    df_shap = pd.DataFrame([
-        {
-            "Peringkat": f["peringkat"],
-            "Faktor": f["faktor"],
-            "Pengaruh (% poin)": f["dampak_poin_persen"],
-            "Abs": abs(f["dampak_poin_persen"]),
-            "Keterangan": "Membuat risiko naik" if f["arah"] == "menaikkan risiko" else "Membantu risiko turun",
-        }
-        for f in paket_v2_2["lapisan_ml"]["faktor_treeshap"]
-    ])
-    chart = (
-        alt.Chart(df_shap)
-        .mark_bar()
-        .encode(
-            x=alt.X("Pengaruh (% poin):Q", title="Pengaruh terhadap skor risiko (poin persentase)"),
-            y=alt.Y("Faktor:N", sort=alt.EncodingSortField(field="Abs", order="descending"), title=None, axis=alt.Axis(labelLimit=240)),
-            color=alt.Color(
-                "Keterangan:N",
-                scale=alt.Scale(domain=["Membuat risiko naik", "Membantu risiko turun"], range=["#D9534F", "#2E8B57"]),
-                legend=alt.Legend(title=None, orient="bottom"),
-            ),
-            tooltip=["Peringkat:O", "Faktor:N", alt.Tooltip("Pengaruh (% poin):Q", format="+.1f"), "Keterangan:N"],
-        )
-        .properties(height=220)
-    )
-    garis_nol = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="gray").encode(x="x:Q")
-    st.altair_chart(chart + garis_nol)
+    # Baris 3: Dua Visualisasi Utama Berdampingan
+    v1, v2 = st.columns(2)
+    with v1:
+        st.subheader("Ke Mana Perginya Pemasukanmu?")
+        if ojk_res["sisa_uang_rp"] >= 0:
+            item_donat = [
+                ("Pengeluaran Rutin", ojk_res["pengeluaran_rutin_rp"], "#4C78A8"),
+                ("Cicilan Bulanan", ojk_res["cicilan_bulanan_rp"], "#E45756"),
+                ("Sisa / Tabungan", ojk_res["sisa_uang_rp"], "#2E8B57"),
+            ]
+            basis_persen = ojk_res["pendapatan_rp"]
+            ket_donat = f"Komposisi dari pemasukan bulanan {fmt_rp(ojk_res['pendapatan_rp'])}."
+        else:
+            item_donat = [
+                ("Pengeluaran Rutin", ojk_res["pengeluaran_rutin_rp"], "#4C78A8"),
+                ("Cicilan Bulanan", ojk_res["cicilan_bulanan_rp"], "#E45756"),
+            ]
+            basis_persen = max(1, ojk_res["pengeluaran_rutin_rp"] + ojk_res["cicilan_bulanan_rp"])
+            ket_donat = (
+                f"Anggaran defisit {fmt_rp(ojk_res['sisa_uang_rp'])} (total keluar melebihi pemasukan). "
+                "Grafik menampilkan komposisi total pengeluaran bulanan."
+            )
 
-    if total_limit > 0 and tagihan_ini > total_limit:
+        data_donat = [
+            {
+                "Pos": nama,
+                "Nominal": nom,
+                "Nominal_Rp": fmt_rp(nom),
+                "Porsi": f"{(nom / basis_persen) * 100:.1f}%",
+                "Warna": wrn,
+            }
+            for nama, nom, wrn in item_donat if nom > 0
+        ]
+        if data_donat:
+            df_donat = pd.DataFrame(data_donat)
+            chart_donat = (
+                alt.Chart(df_donat)
+                .mark_arc(innerRadius=60, outerRadius=98)
+                .encode(
+                    theta=alt.Theta("Nominal:Q", stack=True),
+                    color=alt.Color(
+                        "Pos:N",
+                        scale=alt.Scale(domain=df_donat["Pos"].tolist(), range=df_donat["Warna"].tolist()),
+                        legend=alt.Legend(orient="bottom", title=None),
+                    ),
+                    tooltip=["Pos:N", "Nominal_Rp:N", "Porsi:N"],
+                )
+                .properties(height=255)
+            )
+            st.altair_chart(chart_donat)
+            st.caption(ket_donat)
+        else:
+            st.info("Belum ada nominal pengeluaran atau tabungan untuk ditampilkan.")
+
+    with v2:
+        st.subheader("Apa yang Membuat Risikomu Naik atau Turun?")
+        df_shap = pd.DataFrame([
+            {
+                "Peringkat": f["peringkat"],
+                "Faktor": f["faktor"],
+                "Pengaruh": f["dampak_poin_persen"],
+                "Label": f"{f['dampak_poin_persen']:+.1f}%",
+                "Abs": abs(f["dampak_poin_persen"]),
+                "Keterangan": "Membuat risiko naik" if f["arah"] == "menaikkan risiko" else "Membantu risiko turun",
+            }
+            for f in paket_v2_2["lapisan_ml"]["faktor_treeshap"]
+        ])
+        max_abs = max(8.0, float(df_shap["Abs"].max()) * 1.28)
+        min_x = -max_abs if (df_shap["Pengaruh"] < 0).any() else 0.0
+        max_x = max_abs if (df_shap["Pengaruh"] > 0).any() else 0.0
+        if min_x == 0.0 and max_x == 0.0:
+            min_x, max_x = -5.0, 5.0
+
+        skala_x = alt.Scale(domain=[min_x, max_x])
+        skala_warna = alt.Scale(domain=["Membuat risiko naik", "Membantu risiko turun"], range=["#D9534F", "#2E8B57"])
+
+        bars = (
+            alt.Chart(df_shap)
+            .mark_bar(cornerRadiusEnd=4, size=24)
+            .encode(
+                x=alt.X("Pengaruh:Q", scale=skala_x, axis=alt.Axis(tickCount=5, title="Pengaruh (poin persentase)")),
+                y=alt.Y("Faktor:N", sort=alt.EncodingSortField(field="Abs", order="descending"), title=None, axis=alt.Axis(labelLimit=220)),
+                color=alt.Color("Keterangan:N", scale=skala_warna, legend=alt.Legend(title=None, orient="bottom")),
+                tooltip=["Peringkat:O", "Faktor:N", "Label:N", "Keterangan:N"],
+            )
+            .properties(height=255)
+        )
+        txt_pos = (
+            alt.Chart(df_shap[df_shap["Pengaruh"] >= 0])
+            .mark_text(align="left", dx=6, fontWeight="bold", fontSize=11)
+            .encode(
+                x=alt.X("Pengaruh:Q", scale=skala_x),
+                y=alt.Y("Faktor:N", sort=alt.EncodingSortField(field="Abs", order="descending")),
+                text="Label:N",
+                color=alt.Color("Keterangan:N", scale=skala_warna, legend=None),
+            )
+        )
+        txt_neg = (
+            alt.Chart(df_shap[df_shap["Pengaruh"] < 0])
+            .mark_text(align="right", dx=-6, fontWeight="bold", fontSize=11)
+            .encode(
+                x=alt.X("Pengaruh:Q", scale=skala_x),
+                y=alt.Y("Faktor:N", sort=alt.EncodingSortField(field="Abs", order="descending")),
+                text="Label:N",
+                color=alt.Color("Keterangan:N", scale=skala_warna, legend=None),
+            )
+        )
+        garis_nol = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="gray", opacity=0.6).encode(x="x:Q")
+        st.altair_chart(bars + garis_nol + txt_pos + txt_neg)
+        st.caption("Batang merah mendorong skor risiko naik; batang hijau membantu menahan risiko tetap rendah.")
+
+    if p["total_limit"] > 0 and p["tagihan_bulan_ini"] > p["total_limit"]:
         st.caption("Catatan: Tagihan bulan ini melebihi total limit. Kondisi ekstrem seperti ini sangat jarang di data historis sehingga hasilnya perlu dibaca hati-hati.")
     if punya_telat and kelompok_exact["Riwayat & Status Keterlambatan"] < 0:
         st.caption(
             "Catatan: Batang hijau pada keterlambatan ringan muncul karena pembandingnya adalah rata-rata seluruh pengguna (termasuk yang telat 2–3+ bulan), "
             "bukan berarti telat 1 bulan dianggap aman."
         )
-    if tagihan_ini == 0 and tagihan_lalu == 0 and ml_res["kategori_risiko"] == "Sedang":
+    if p["tagihan_bulan_ini"] == 0 and p["tagihan_bulan_lalu"] == 0 and ml_res["kategori_risiko"] == "Sedang":
         st.caption(
             "Catatan: Akun tanpa tagihan dapat masuk kategori Sedang karena dalam data historis, perilaku akun yang tidak aktif berbeda dari pengguna rutin yang membayar stabil."
         )
 
+    # Baris 4: Ringkasan & Saran AI
     st.divider()
-    st.subheader("Ringkasan & Saran AI")
-    if st.button("Buat Penjelasan AI", type="primary"):
-        with st.spinner("Menyusun penjelasan untuk profilmu..."):
+    ai_h1, ai_h2 = st.columns([2.2, 1.0])
+    with ai_h1:
+        st.subheader("Ringkasan & Saran AI")
+    with ai_h2:
+        klik_ai = st.button("Buat Penjelasan AI", type="primary")
+
+    if klik_ai:
+        with st.spinner("Menyusun ringkasan untuk profil keuanganmu..."):
             teks_tampil, teks_mentah, sumber_out, info_out, audit_out, urutan_out = hasilkan_penjelasan_ai(
                 paket_bersih, paket_v2_2, punya_telat
             )
@@ -746,68 +1048,134 @@ with tab1:
 
     cache = st.session_state.get("ai_cache")
     if cache and cache["hash"] == kunci_paket:
-        st.markdown(cache["teks"])
+        st.markdown(f"<div class='fs-card'>{cache['teks'].replace(chr(10), '<br>')}</div>", unsafe_allow_html=True)
         if cache["sumber"] != "gemini":
             st.caption("Menampilkan ringkasan otomatis terverifikasi karena layanan AI sedang sibuk atau belum terhubung.")
     elif cache and cache["hash"] != kunci_paket:
-        st.caption("Data keuanganmu baru saja diubah. Klik **Buat Penjelasan AI** untuk memperbarui ringkasan.")
+        st.caption("Data keuanganmu baru saja diperbarui. Klik **Buat Penjelasan AI** untuk menyegarkan ringkasan.")
     else:
-        st.caption("Klik tombol **Buat Penjelasan AI** di atas untuk membaca ringkasan bahasa sehari-hari dan 2 langkah simulasi yang paling cocok untukmu.")
+        st.caption("Klik **Buat Penjelasan AI** untuk mendapatkan ringkasan kondisi keuanganmu dan 2 langkah perbaikan prioritas.")
 
 # === TAB 2: SIMULASI PERUBAHAN (INSTAN, 0 PANGGILAN API) ===
 with tab2:
-    st.subheader("Coba Ubah Angka dan Lihat Dampaknya Langsung")
-    if st.button("Ambil Data Kondisi Saat Ini"):
-        for k in PRESET_PROFIL[NAMA_PRESET_AWAL]:
-            st.session_state[f"wi_{k}"] = st.session_state[f"in_{k}"]
+    st.subheader("Uji Skenario Perubahan (Hasil Langsung Tanpa Menunggu)")
+    if st.button("Samakan dengan Kondisi Dashboard Saat Ini"):
+        st.session_state["wi_profil"] = copy.deepcopy(st.session_state["profil"])
         st.rerun()
 
-    col_kiri, col_kanan = st.columns(2)
-    with col_kiri:
-        st.markdown("**Ubah Kebiasaan Tagihan / PayLater**")
-        wi_tagihan_ini = st.number_input("Jika Tagihan Bulan Ini (Rp)", min_value=0, step=100_000, key="wi_tagihan_bulan_ini")
-        wi_dibayar_lalu = st.number_input("Jika Tagihan Lalu Dibayar (Rp)", min_value=0, step=100_000, key="wi_dibayar_bulan_lalu")
-        wi_status = st.selectbox(
-            "Jika Status Pembayaran Terakhir",
-            options=list(OPSI_STATUS_BAYAR.keys()),
-            format_func=lambda k: OPSI_STATUS_BAYAR[k],
-            key="wi_status_bayar_terakhir",
-        )
-        wi_jml_telat = st.slider("Jika Frekuensi Telat (6 Bulan Terakhir)", 0, 6, key="wi_jumlah_telat_6bln")
-        wi_max_telat = st.select_slider(
-            "Jika Keterlambatan Terparah",
-            options=[0, 1, 2, 3],
-            format_func=lambda k: OPSI_TELAT_TERPARAH[k],
-            key="wi_telat_terparah_6bln",
-        )
+    wp = st.session_state["wi_profil"]
+    with st.form("form_simulasi_perubahan"):
+        sc1, sc2 = st.columns(2)
+        with sc1:
+            st.markdown("**Jika Kebiasaan Tagihan / PayLater Diubah**")
+            wi_tini = st.number_input("Skenario Tagihan Bulan Ini (Rp)", min_value=0, step=100_000, value=int(wp["tagihan_bulan_ini"]))
+            wi_blalu = st.number_input("Skenario Pembayaran Tagihan Lalu (Rp)", min_value=0, step=100_000, value=int(wp["dibayar_bulan_lalu"]))
+            opsi_st = list(OPSI_STATUS_BAYAR.keys())
+            wi_status = st.selectbox(
+                "Skenario Status Pembayaran Terakhir",
+                options=opsi_st,
+                index=opsi_st.index(int(wp["status_bayar_terakhir"])),
+                format_func=lambda k: OPSI_STATUS_BAYAR[k],
+            )
+            wi_jml_telat = st.slider("Skenario Frekuensi Telat (6 Bulan)", 0, 6, int(wp["jumlah_telat_6bln"]))
+            wi_max_telat = st.select_slider(
+                "Skenario Telat Terparah",
+                options=[0, 1, 2, 3],
+                value=int(wp["telat_terparah_6bln"]),
+                format_func=lambda k: OPSI_TELAT_TERPARAH[k],
+            )
+        with sc2:
+            st.markdown("**Jika Anggaran Bulanan Diubah**")
+            wi_pendapatan = st.number_input("Skenario Pemasukan Bulanan (Rp)", min_value=100_000, step=250_000, value=int(wp["pendapatan"]))
+            wi_rutin = st.number_input("Skenario Pengeluaran Rutin (Rp)", min_value=0, step=250_000, value=int(wp["pengeluaran_rutin"]))
+            wi_cicilan = st.number_input("Skenario Total Cicilan per Bulan (Rp)", min_value=0, step=100_000, value=int(wp["cicilan_bulanan"]))
+            wi_dd = st.number_input("Skenario Dana Darurat Tersimpan (Rp)", min_value=0, step=500_000, value=int(wp["dana_darurat"]))
 
-    with col_kanan:
-        st.markdown("**Ubah Anggaran Bulanan**")
-        wi_pendapatan = st.number_input("Jika Pemasukan Bulanan (Rp)", min_value=100_000, step=250_000, key="wi_pendapatan")
-        wi_rutin = st.number_input("Jika Pengeluaran Rutin (Rp)", min_value=0, step=250_000, key="wi_pengeluaran_rutin")
-        wi_cicilan = st.number_input("Jika Total Cicilan per Bulan (Rp)", min_value=0, step=100_000, key="wi_cicilan_bulanan")
-        wi_dd = st.number_input("Jika Dana Darurat Tersimpan (Rp)", min_value=0, step=500_000, key="wi_dana_darurat")
+        if st.form_submit_button("Lihat Dampak Perubahan", type="primary"):
+            st.session_state["wi_profil"] = dict(
+                usia=p["usia"],
+                total_limit=p["total_limit"],
+                tagihan_bulan_ini=int(wi_tini),
+                tagihan_bulan_lalu=p["tagihan_bulan_lalu"],
+                dibayar_bulan_lalu=int(wi_blalu),
+                status_bayar_terakhir=int(wi_status),
+                jumlah_telat_6bln=int(wi_jml_telat),
+                telat_terparah_6bln=int(wi_max_telat),
+                pendapatan=int(wi_pendapatan),
+                pengeluaran_rutin=int(wi_rutin),
+                cicilan_bulanan=int(wi_cicilan),
+                dana_darurat=int(wi_dd),
+                punya_tanggungan=p["punya_tanggungan"],
+            )
+            st.rerun()
 
+    wp = st.session_state["wi_profil"]
     wi_ml, _, _, _, _, _ = hitung_lapisan_ml(
-        paket_model, explainer_rf, usia, total_limit, wi_tagihan_ini,
-        tagihan_lalu, wi_dibayar_lalu, wi_status, wi_jml_telat, wi_max_telat,
+        paket_model, explainer_rf,
+        p["usia"], p["total_limit"], wp["tagihan_bulan_ini"],
+        p["tagihan_bulan_lalu"], wp["dibayar_bulan_lalu"],
+        wp["status_bayar_terakhir"], wp["jumlah_telat_6bln"], wp["telat_terparah_6bln"],
     )
-    wi_ojk = hitung_lapisan_ojk(wi_pendapatan, wi_rutin, wi_cicilan, wi_dd, punya_tanggungan)
+    wi_ojk = hitung_lapisan_ojk(
+        wp["pendapatan"], wp["pengeluaran_rutin"], wp["cicilan_bulanan"],
+        wp["dana_darurat"], p["punya_tanggungan"],
+    )
 
     st.divider()
-    st.markdown("**Perbandingan: Jika Diubah vs. Kondisi Sekarang**")
-    w1, w2, w3, w4 = st.columns(4)
-    w1.metric("Skor Risiko", f"{wi_ml['risiko_persen']:.1f}% ({wi_ml['kategori_risiko']})", f"{wi_ml['risiko_persen'] - ml_res['risiko_persen']:+.1f} poin%", delta_color="inverse")
-    w2.metric("Beban Cicilan", f"{wi_ojk['beban_cicilan_ojk_persen']:.1f}%", f"{wi_ojk['beban_cicilan_ojk_persen'] - ojk_res['beban_cicilan_ojk_persen']:+.1f} poin%", delta_color="inverse")
-    w3.metric("Porsi Tabungan", f"{wi_ojk['rasio_tabungan_persen']:.1f}%", f"{wi_ojk['rasio_tabungan_persen'] - ojk_res['rasio_tabungan_persen']:+.1f} poin%", delta_color="normal")
-    w4.metric("Dana Darurat", f"{wi_ojk['dana_darurat_setara_bulan']:.1f} bln", f"{wi_ojk['dana_darurat_setara_bulan'] - ojk_res['dana_darurat_setara_bulan']:+.1f} bln", delta_color="normal")
+    st.markdown("**Perbandingan Visual: Kondisi Sekarang vs. Jika Diubah**")
+    df_viz_wi = pd.DataFrame([
+        {"Metrik": "Skor Risiko Kredit", "Kondisi": "Sekarang", "Persen": ml_res["risiko_persen"]},
+        {"Metrik": "Skor Risiko Kredit", "Kondisi": "Jika Diubah", "Persen": wi_ml["risiko_persen"]},
+        {"Metrik": "Beban Cicilan", "Kondisi": "Sekarang", "Persen": ojk_res["beban_cicilan_ojk_persen"]},
+        {"Metrik": "Beban Cicilan", "Kondisi": "Jika Diubah", "Persen": wi_ojk["beban_cicilan_ojk_persen"]},
+        {"Metrik": "Porsi Tabungan", "Kondisi": "Sekarang", "Persen": ojk_res["rasio_tabungan_persen"]},
+        {"Metrik": "Porsi Tabungan", "Kondisi": "Jika Diubah", "Persen": wi_ojk["rasio_tabungan_persen"]},
+    ])
+    chart_wi = (
+        alt.Chart(df_viz_wi)
+        .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+        .encode(
+            x=alt.X("Metrik:N", title=None, axis=alt.Axis(labelAngle=0)),
+            xOffset="Kondisi:N",
+            y=alt.Y("Persen:Q", title="Persentase (%)"),
+            color=alt.Color("Kondisi:N", scale=alt.Scale(domain=["Sekarang", "Jika Diubah"], range=["#7F8C8D", "#2E8B57"]), legend=alt.Legend(orient="bottom", title=None)),
+            tooltip=["Metrik:N", "Kondisi:N", alt.Tooltip("Persen:Q", format=".1f")],
+        )
+        .properties(height=240)
+    )
+    st.altair_chart(chart_wi)
 
     df_banding = pd.DataFrame([
-        {"Indikator": "Skor Risiko Tagihan", "Kondisi Sekarang": f"{ml_res['risiko_persen']:.1f}% ({ml_res['kategori_risiko']})", "Jika Diubah": f"{wi_ml['risiko_persen']:.1f}% ({wi_ml['kategori_risiko']})"},
-        {"Indikator": "Limit yang Terpakai", "Kondisi Sekarang": f"{ml_res['utilitas_limit_persen']:.1f}%", "Jika Diubah": f"{wi_ml['utilitas_limit_persen']:.1f}%"},
-        {"Indikator": "Beban Cicilan (Maks. 30%)", "Kondisi Sekarang": f"{ojk_res['beban_cicilan_ojk_persen']:.1f}% ({ojk_res['status_cicilan_ojk']})", "Jika Diubah": f"{wi_ojk['beban_cicilan_ojk_persen']:.1f}% ({wi_ojk['status_cicilan_ojk']})"},
-        {"Indikator": "Sisa Uang Bulanan", "Kondisi Sekarang": fmt_rp(ojk_res["sisa_uang_rp"]), "Jika Diubah": fmt_rp(wi_ojk["sisa_uang_rp"])},
-        {"Indikator": "Dana Darurat", "Kondisi Sekarang": f"{ojk_res['dana_darurat_setara_bulan']:.1f} bln ({ojk_res['status_dana_darurat_ojk']})", "Jika Diubah": f"{wi_ojk['dana_darurat_setara_bulan']:.1f} bln ({wi_ojk['status_dana_darurat_ojk']})"},
+        {
+            "Indikator": "Skor Risiko Tagihan",
+            "Sekarang": f"{ml_res['risiko_persen']:.1f}% ({ml_res['kategori_risiko']})",
+            "Jika Diubah": f"{wi_ml['risiko_persen']:.1f}% ({wi_ml['kategori_risiko']})",
+            "Selisih": f"{wi_ml['risiko_persen'] - ml_res['risiko_persen']:+.1f} poin%",
+        },
+        {
+            "Indikator": "Pemakaian Limit",
+            "Sekarang": f"{ml_res['utilitas_limit_persen']:.1f}%",
+            "Jika Diubah": f"{wi_ml['utilitas_limit_persen']:.1f}%",
+            "Selisih": f"{wi_ml['utilitas_limit_persen'] - ml_res['utilitas_limit_persen']:+.1f} poin%",
+        },
+        {
+            "Indikator": "Beban Cicilan (Maks. 30%)",
+            "Sekarang": f"{ojk_res['beban_cicilan_ojk_persen']:.1f}% ({ojk_res['status_cicilan_ojk']})",
+            "Jika Diubah": f"{wi_ojk['beban_cicilan_ojk_persen']:.1f}% ({wi_ojk['status_cicilan_ojk']})",
+            "Selisih": f"{wi_ojk['beban_cicilan_ojk_persen'] - ojk_res['beban_cicilan_ojk_persen']:+.1f} poin%",
+        },
+        {
+            "Indikator": "Sisa Uang Bulanan",
+            "Sekarang": fmt_rp(ojk_res["sisa_uang_rp"]),
+            "Jika Diubah": fmt_rp(wi_ojk["sisa_uang_rp"]),
+            "Selisih": fmt_rp(wi_ojk["sisa_uang_rp"] - ojk_res["sisa_uang_rp"]),
+        },
+        {
+            "Indikator": "Dana Darurat",
+            "Sekarang": f"{ojk_res['dana_darurat_setara_bulan']:.1f} bln ({ojk_res['status_dana_darurat_ojk']})",
+            "Jika Diubah": f"{wi_ojk['dana_darurat_setara_bulan']:.1f} bln ({wi_ojk['status_dana_darurat_ojk']})",
+            "Selisih": f"{wi_ojk['dana_darurat_setara_bulan'] - ojk_res['dana_darurat_setara_bulan']:+.1f} bln",
+        },
     ])
     st.dataframe(df_banding, hide_index=True)
 
@@ -848,7 +1216,7 @@ with tab3:
             with st.expander("Teks Mentah Sebelum Perapian Enum"):
                 st.text(cache_audit.get("teks_mentah", cache_audit["teks"]))
         else:
-            st.caption("Belum ada panggilan AI untuk profil aktif. Klik 'Buat Penjelasan AI' di Tab 1 atau uji mode cadangan di atas.")
+            st.caption("Belum ada panggilan AI untuk profil aktif. Klik 'Buat Penjelasan AI' di Tab Dashboard atau uji mode cadangan di atas.")
 
     with st.expander("Inspeksi Paket JSON Konteks (v2.2) yang Dikirim ke Model"):
         st.json(paket_v2_2)
@@ -898,7 +1266,8 @@ with tab3:
         """
         - **Sumber data lintas negara:** Model ML dilatih pada data kartu kredit Taiwan (UCI ID 350), bukan data *paylater* Indonesia terkini. Skor bersifat edukatif, bukan keputusan kredit resmi bank atau SLIK OJK.
         - **Batas usia 21–75 tahun & peringkasan telat >=3 bulan:** Diterapkan sesuai sebaran data latih untuk mencegah ekstrapolasi dan ketidakstabilan kategori berjumlah sampel sangat kecil (7–46 baris).
+        - **Asumsi `Mode Cepat`:** Memetakan 1 pilihan kebiasaan bayar ke rincian tagihan lalu dan frekuensi keterlambatan secara terbuka; untuk akurasi penuh sesuai kondisi pribadi, gunakan `Mode Lengkap`.
         - **Anomali profil tepi:** Akun tanpa tagihan (`0%` limit) dapat masuk kategori Sedang/Kuning, sementara profil *overlimit* `150%` dengan telat 1 bulan dapat menghasilkan batang keterlambatan negatif relatif terhadap rata-rata dataset (`22,1%`).
-        - **Temuan audit manual `Prompt v2.2`:** Pada 1 dari 4 teks inspeksi (`FRESH_04`), konstanta mentah `BERBEDA_ARAH` muncul di teks (dirapikan di lapisan tampilan tanpa mengubah *prompt* terkunci), dan pada `FRESH_09`/`FRESH_10` angka persen risiko ML tidak dikutip di paragraf namun tetap ditampilkan di kartu metrik utama.
+        - **Temuan audit manual `Prompt v2.2`:** Pada 1 dari 4 teks inspeksi (`FRESH_04`), konstanta mentah `BERBEDA_ARAH` muncul di teks (dirapikan di lapisan tampilan tanpa mengubah *prompt* terkunci), dan pada `FRESH_09`/`FRESH_10` angka persen risiko ML tidak dikutip di paragraf namun tetap ditampilkan di kartu utama.
         """
     )
